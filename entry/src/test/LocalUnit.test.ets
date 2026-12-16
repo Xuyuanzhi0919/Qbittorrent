@@ -5,11 +5,12 @@ import { TransferInfo } from '../main/ets/model/TransferInfo';
 import { SyncMainData } from '../main/ets/model/SyncMainData';
 import { TorrentPeer } from '../main/ets/model/TorrentPeer';
 import { ServerConfig } from '../main/ets/model/ServerConfig';
-import { RssFeed } from '../main/ets/model/RssFeed';
+import { RssFeed, RssArticle, ParsedRssTitle } from '../main/ets/model/RssFeed';
 import { RssRule } from '../main/ets/model/RssRule';
 import { DownloadTemplate } from '../main/ets/model/DownloadTemplate';
 import { WidgetDataHelper, WidgetSnapshot } from '../main/ets/widget/WidgetDataHelper';
-import { SearchPlugin, SearchResultItem } from '../main/ets/model/SearchResult';
+import { SearchPlugin, SearchPluginPreset, SearchResultItem } from '../main/ets/model/SearchResult';
+import { ServerPreferences } from '../main/ets/model/ServerPreferences';
 import { HttpClient } from '../main/ets/network/HttpClient';
 
 export default function localUnitTest() {
@@ -279,6 +280,63 @@ export default function localUnitTest() {
       expect(snap.topTaskProgress).assertEqual(64);
       const reparsed: WidgetSnapshot = WidgetDataHelper.parseSnapshot(JSON.stringify(snap));
       expect(reparsed.topTaskProgress).assertEqual(64);
+    });
+
+    it('parses ServerPreferences and formats scheduler summary', 0, () => {
+      const prefs: ServerPreferences = ServerPreferences.fromJson({
+        'rss_processing_enabled': true,
+        'rss_auto_downloading_enabled': true,
+        'rss_refresh_interval': 15,
+        'scheduler_enabled': true,
+        'scheduler_days': 1,
+        'schedule_from_hour': 9,
+        'schedule_from_min': 0,
+        'schedule_to_hour': 18,
+        'schedule_to_min': 30,
+        'alt_dl_limit': 1048576,
+        'alt_up_limit': 262144,
+        'save_path': '/downloads',
+        'max_active_downloads': 5
+      });
+      expect(prefs.rss_processing_enabled).assertTrue();
+      expect(prefs.rss_auto_downloading_enabled).assertTrue();
+      expect(prefs.rss_refresh_interval).assertEqual(15);
+      expect(prefs.save_path).assertEqual('/downloads');
+      expect(prefs.max_active_downloads).assertEqual(5);
+      expect(prefs.getScheduleSummary()).assertEqual('工作日 09:00-18:30');
+      expect(ServerPreferences.formatSchedulerDays(2)).assertEqual('周末');
+    });
+
+    it('parses structured tags from anime/PT RSS article titles', 0, () => {
+      const parsed: ParsedRssTitle = RssArticle.parseTitle(
+        '[GM-Team][国漫][武动乾坤 第7季][2026][05][AVC][GB][1080P][513.95 MB]'
+      );
+      expect(parsed.group).assertEqual('GM-Team');
+      expect(parsed.resolution).assertEqual('1080P');
+      expect(parsed.language).assertEqual('简中');
+      expect(parsed.codec).assertEqual('AVC');
+      expect(parsed.sizeText).assertEqual('513.95 MB');
+      expect(parsed.cleanTitle.includes('武动乾坤')).assertTrue();
+    });
+
+    it('parses SearchPlugin categories and exposes curated plugin presets', 0, () => {
+      const catAll: Record<string, Object> = { 'id': 'all', 'name': 'All categories' };
+      const catAnime: Record<string, Object> = { 'id': 'anime', 'name': 'Anime' };
+      const plugin: SearchPlugin = SearchPlugin.fromJson({
+        'name': 'nyaasi',
+        'fullName': 'Nyaa.si',
+        'enabled': true,
+        'version': '2.1',
+        'url': 'https://nyaa.si',
+        'supportedCategories': [catAll, catAnime]
+      });
+      expect(plugin.url).assertEqual('https://nyaa.si');
+      expect(plugin.supportedCategories.length).assertEqual(2);
+      expect(plugin.supportedCategories[1].id).assertEqual('anime');
+
+      const catalog: SearchPluginPreset[] = SearchPluginPreset.getCatalog();
+      expect(catalog.length >= 5).assertTrue();
+      expect(catalog[0].url.startsWith('https://')).assertTrue();
     });
   });
 }

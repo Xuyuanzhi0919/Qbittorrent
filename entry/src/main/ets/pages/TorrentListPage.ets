@@ -8,6 +8,7 @@ import { TorrentInfo } from '../model/TorrentInfo';
 import { TorrentListItem } from '../components/TorrentListItem';
 import { AppConstants } from '../common/constants/AppConstants';
 import { AppService } from './Index';
+import { FloatingBottomSheet } from '../components/ModalContainer';
 
 @Component
 export struct TorrentListPage {
@@ -904,7 +905,7 @@ export struct TorrentListPage {
           .height(44)
           .linearGradient({ angle: 135, colors: [['#0A59F7', 0], ['#2563EB', 1]] })
           .borderRadius(999)
-          .shadow({ radius: 20, color: '#2563EB40', offsetX: 0, offsetY: 6 })
+          .shadow({ radius: 20, color: '#402563EB', offsetX: 0, offsetY: 6 })
           .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
           .visualEffect(
             new hdsEffect.HdsEffectBuilder()
@@ -1831,22 +1832,12 @@ export struct TorrentListPage {
 
   @Builder
   bulkActionSheet() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor($r('app.color.download_overlay'))
-        .onClick(() => {
-          this.cancelBulkAction();
-        })
-
+    FloatingBottomSheet({
+      onDismiss: () => {
+        this.cancelBulkAction();
+      }
+    }) {
       Column({ space: 14 }) {
-        Row()
-          .width(46)
-          .height(5)
-          .backgroundColor($r('app.color.download_sheet_handle'))
-          .borderRadius(999)
-
         Column({ space: 6 }) {
           Text(`批量${this.getBulkActionLabel()} ${this.getSelectedCount()} 个任务？`)
             .fontSize(18)
@@ -1873,7 +1864,7 @@ export struct TorrentListPage {
               Text(this.pendingBulkAction === 'delete' ? '移除' : this.getBulkActionLabel())
                 .fontSize(11)
                 .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.accent_color'))
+                .fontColor(this.pendingBulkAction === 'delete' ? $r('app.color.error_color') : $r('app.color.accent_color'))
             }
             .width('100%')
             .alignItems(VerticalAlign.Center)
@@ -1881,21 +1872,22 @@ export struct TorrentListPage {
         }
         .width('100%')
         .padding(12)
-        .backgroundColor($r('app.color.download_sheet_surface'))
+        .backgroundColor($r('app.color.modal_input_bg'))
         .border({
           width: 1,
           color: $r('app.color.dashboard_border_soft')
         })
-        .borderRadius(18)
+        .borderRadius(16)
 
         Row({ space: 10 }) {
           Button('取消')
             .layoutWeight(1)
             .height(46)
-            .fontSize(13)
+            .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.text_primary'))
-            .backgroundColor($r('app.color.dashboard_surface_soft'))
+            .backgroundColor($r('app.color.modal_input_bg'))
+            .border({ width: 1, color: $r('app.color.dashboard_border') })
             .borderRadius(999)
             .onClick(() => {
               this.cancelBulkAction();
@@ -1904,7 +1896,7 @@ export struct TorrentListPage {
           Button(this.getBulkConfirmButtonText())
             .layoutWeight(1)
             .height(46)
-            .fontSize(13)
+            .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.tab_active_fg'))
             .backgroundColor(this.pendingBulkAction === 'delete' ? $r('app.color.error_color') : $r('app.color.accent_color'))
@@ -1916,33 +1908,17 @@ export struct TorrentListPage {
         .width('100%')
       }
       .width('100%')
-      .padding({ left: 20, right: 20, top: 16, bottom: 40 })
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
-      .alignItems(HorizontalAlign.Center)
     }
-    .width('100%')
-    .height('100%')
   }
 
   @Builder
   categoryMgmtSheet() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor($r('app.color.download_overlay'))
-        .onClick(() => {
-          this.showCategoryMgmtSheet = false;
-        })
-
-      Column({ space: 18 }) {
-        Row()
-          .width(46)
-          .height(5)
-          .backgroundColor($r('app.color.download_sheet_handle'))
-          .borderRadius(999)
-
+    FloatingBottomSheet({
+      onDismiss: () => {
+        this.showCategoryMgmtSheet = false;
+      }
+    }) {
+      Column({ space: 16 }) {
         Row() {
           Column({ space: 3 }) {
             Text('分类管理')
@@ -1962,7 +1938,7 @@ export struct TorrentListPage {
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.accent_color'))
-            .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+            .padding({ left: 14, right: 14, top: 7, bottom: 7 })
             .backgroundColor($r('app.color.dashboard_surface_info'))
             .borderRadius(999)
             .onClick(() => {
@@ -2001,9 +1977,9 @@ export struct TorrentListPage {
           }
         }
         .width('100%')
-        .height(50)
+        .height(48)
         .padding({ left: 16, right: 12 })
-        .backgroundColor($r('app.color.dashboard_surface_soft'))
+        .backgroundColor($r('app.color.modal_input_bg'))
         .border({
           width: 1,
           color: $r('app.color.dashboard_border')
@@ -2021,14 +1997,14 @@ export struct TorrentListPage {
               .fontColor($r('app.color.tab_inactive_fg'))
           }
           .width('100%')
-          .padding({ top: 30, bottom: 30 })
+          .padding({ top: 28, bottom: 28 })
           .alignItems(HorizontalAlign.Center)
-          .backgroundColor($r('app.color.dashboard_surface_soft'))
+          .backgroundColor($r('app.color.modal_input_bg'))
           .border({
             width: 1,
-            color: $r('app.color.dashboard_border')
+            color: $r('app.color.dashboard_border_soft')
           })
-          .borderRadius(18)
+          .borderRadius(16)
         } else {
           Column() {
             ForEach(this.categories, (name: string, index?: number) => {
@@ -2070,45 +2046,29 @@ export struct TorrentListPage {
             }, (name: string) => name)
           }
           .width('100%')
-          .backgroundColor($r('app.color.download_sheet_surface'))
+          .backgroundColor($r('app.color.modal_input_bg'))
           .border({
             width: 1,
             color: $r('app.color.dashboard_border_soft')
           })
-          .borderRadius(18)
+          .borderRadius(16)
           .clip(true)
         }
       }
       .width('100%')
-      .padding({ left: 20, right: 20, top: 14, bottom: 40 })
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
-      .alignItems(HorizontalAlign.Center)
     }
-    .width('100%')
-    .height('100%')
   }
 
   @Builder
   setCategorySheet() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor($r('app.color.download_overlay'))
-        .onClick(() => {
-          if (!this.isSettingCategory) {
-            this.showSetCategorySheet = false;
-          }
-        })
-
+    FloatingBottomSheet({
+      onDismiss: () => {
+        if (!this.isSettingCategory) {
+          this.showSetCategorySheet = false;
+        }
+      }
+    }) {
       Column({ space: 14 }) {
-        Row()
-          .width(46)
-          .height(5)
-          .backgroundColor($r('app.color.download_sheet_handle'))
-          .borderRadius(999)
-
         Row() {
           Text('设置分类')
             .fontSize(18)
@@ -2143,8 +2103,8 @@ export struct TorrentListPage {
               .fontColor([$r('app.color.text_secondary')])
           }
           .width('100%')
-          .padding({ left: 12, right: 12, top: 12, bottom: 12 })
-          .backgroundColor($r('app.color.download_sheet_surface'))
+          .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+          .backgroundColor($r('app.color.modal_input_bg'))
           .border({
             width: 1,
             color: $r('app.color.dashboard_border_soft')
@@ -2169,8 +2129,8 @@ export struct TorrentListPage {
                 .fontColor([$r('app.color.text_secondary')])
             }
             .width('100%')
-            .padding({ left: 12, right: 12, top: 12, bottom: 12 })
-            .backgroundColor($r('app.color.download_sheet_surface'))
+            .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+            .backgroundColor($r('app.color.modal_input_bg'))
             .border({
               width: 1,
               color: $r('app.color.dashboard_border_soft')
@@ -2185,33 +2145,32 @@ export struct TorrentListPage {
         .width('100%')
       }
       .width('100%')
-      .padding({ left: 20, right: 20, top: 16, bottom: 40 })
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
-      .alignItems(HorizontalAlign.Start)
     }
-    .width('100%')
-    .height('100%')
   }
 
   @Builder
   tagMgmtSheet() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Column().width('100%').height('100%').backgroundColor($r('app.color.download_overlay'))
-        .onClick(() => { this.showTagMgmtSheet = false; })
+    FloatingBottomSheet({
+      onDismiss: () => {
+        this.showTagMgmtSheet = false;
+      }
+    }) {
       Column({ space: 14 }) {
         Row() {
           Text('标签管理').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
           Blank()
           Text('完成').fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
             .onClick(() => { this.showTagMgmtSheet = false; })
         }.width('100%')
         Row({ space: 8 }) {
           TextInput({ placeholder: '输入新标签名称…', text: this.newTagNameInput })
-            .layoutWeight(1).height(44).backgroundColor($r('app.color.dashboard_surface_soft')).borderRadius(12)
+            .layoutWeight(1).height(44).fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_hint'))
+            .backgroundColor($r('app.color.modal_input_bg')).border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(14)
             .onChange((v: string) => { this.newTagNameInput = v; })
           Button(this.isCreatingTag ? '...' : '创建')
-            .height(44).backgroundColor($r('app.color.accent_color')).fontColor('#FFFFFF').borderRadius(12)
+            .height(44).backgroundColor($r('app.color.accent_color')).fontColor($r('app.color.tab_active_fg')).borderRadius(14)
             .enabled(!this.isCreatingTag && this.newTagNameInput.trim().length > 0)
             .onClick(() => { this.handleCreateTag(); })
         }.width('100%')
@@ -2227,32 +2186,37 @@ export struct TorrentListPage {
                   .padding({ left: 10, right: 10, top: 4, bottom: 4 })
                   .backgroundColor($r('app.color.dashboard_surface_danger')).borderRadius(999)
                   .onClick(() => { this.handleDeleteTag(tag); })
-              }.width('100%').padding(12).backgroundColor($r('app.color.download_sheet_surface')).borderRadius(12)
+              }.width('100%').padding(12).backgroundColor($r('app.color.modal_input_bg'))
+              .border({ width: 1, color: $r('app.color.dashboard_border_soft') }).borderRadius(14)
             }, (tag: string) => tag)
           }.width('100%')
         }
       }
-      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 40 })
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
+      .width('100%')
     }
-    .width('100%').height('100%')
   }
 
   @Builder
   setTagSheet() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Column().width('100%').height('100%').backgroundColor($r('app.color.download_overlay'))
-        .onClick(() => { if (!this.isSettingTag) { this.showSetTagSheet = false; } })
+    FloatingBottomSheet({
+      onDismiss: () => {
+        if (!this.isSettingTag) {
+          this.showSetTagSheet = false;
+        }
+      }
+    }) {
       Column({ space: 12 }) {
         Row() {
           Text(`为 ${this.getSelectedCount()} 个任务设置标签`).fontSize(17).fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_primary'))
           Blank()
-          Text('管理').fontSize(13).fontColor($r('app.color.accent_color')).onClick(() => {
-            this.showSetTagSheet = false;
-            this.showTagMgmtSheet = true;
-          })
+          Text('管理').fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
+            .onClick(() => {
+              this.showSetTagSheet = false;
+              this.showTagMgmtSheet = true;
+            })
         }.width('100%')
         if (this.serverTags.length === 0) {
           Text('暂无可用标签，请点击右上角「管理」先创建标签').fontSize(13).fontColor($r('app.color.text_secondary'))
@@ -2271,16 +2235,14 @@ export struct TorrentListPage {
                   .padding({ left: 10, right: 10, top: 5, bottom: 5 })
                   .backgroundColor($r('app.color.dashboard_surface_danger')).borderRadius(999)
                   .onClick(() => { this.handleBatchRemoveTag(tag); })
-              }.width('100%').padding(12).backgroundColor($r('app.color.download_sheet_surface')).borderRadius(12)
+              }.width('100%').padding(12).backgroundColor($r('app.color.modal_input_bg'))
+              .border({ width: 1, color: $r('app.color.dashboard_border_soft') }).borderRadius(14)
             }, (tag: string) => tag)
           }.width('100%')
         }
       }
-      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 40 })
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
+      .width('100%')
     }
-    .width('100%').height('100%')
   }
 
   private async handleBulkSetShareLimits(): Promise<void> {
@@ -2306,26 +2268,26 @@ export struct TorrentListPage {
 
   @Builder
   bulkShareLimitSheet() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Row()
-        .width('100%').height('100%')
-        .backgroundColor($r('app.color.download_overlay'))
-        .onClick(() => {
-          if (!this.isSavingShareLimit) {
-            this.showShareLimitSheet = false;
-          }
-        })
-
+    FloatingBottomSheet({
+      onDismiss: () => {
+        if (!this.isSavingShareLimit) {
+          this.showShareLimitSheet = false;
+        }
+      }
+    }) {
       Column({ space: 14 }) {
         Row() {
           Text(`批量设置做种规则（${this.selectedHashes.length} 项）`)
             .fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
           Blank()
-          Text('关闭').fontSize(13).fontColor($r('app.color.text_secondary')).onClick(() => {
-            if (!this.isSavingShareLimit) {
-              this.showShareLimitSheet = false;
-            }
-          })
+          Text('关闭').fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_secondary'))
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .backgroundColor($r('app.color.modal_input_bg')).borderRadius(999)
+            .onClick(() => {
+              if (!this.isSavingShareLimit) {
+                this.showShareLimitSheet = false;
+              }
+            })
         }.width('100%')
 
         Row({ space: 8 }) {
@@ -2356,7 +2318,8 @@ export struct TorrentListPage {
           TextInput({ placeholder: '-2', text: this.bulkShareRatioInput })
             .type(InputType.NUMBER_DECIMAL)
             .height(44).borderRadius(12)
-            .backgroundColor($r('app.color.login_input_background'))
+            .backgroundColor($r('app.color.modal_input_bg'))
+            .border({ width: 1, color: $r('app.color.dashboard_border') })
             .fontColor($r('app.color.text_primary'))
             .onChange((val: string) => { this.bulkShareRatioInput = val; })
         }
@@ -2366,20 +2329,18 @@ export struct TorrentListPage {
           TextInput({ placeholder: '-2', text: this.bulkShareTimeInput })
             .type(InputType.Number)
             .height(44).borderRadius(12)
-            .backgroundColor($r('app.color.login_input_background'))
+            .backgroundColor($r('app.color.modal_input_bg'))
+            .border({ width: 1, color: $r('app.color.dashboard_border') })
             .fontColor($r('app.color.text_primary'))
             .onChange((val: string) => { this.bulkShareTimeInput = val; })
         }
 
         Button(this.isSavingShareLimit ? '保存中...' : '应用到选中任务')
-          .width('100%').height(46).fontSize(14).fontColor($r('app.color.dashboard_primary_action_fg'))
-          .backgroundColor($r('app.color.dashboard_primary_action_bg')).borderRadius(14).enabled(!this.isSavingShareLimit)
+          .width('100%').height(46).fontSize(14).fontColor($r('app.color.tab_active_fg'))
+          .backgroundColor($r('app.color.accent_color')).borderRadius(999).enabled(!this.isSavingShareLimit)
           .onClick(() => { this.handleBulkSetShareLimits(); })
       }
-      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 40 })
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
+      .width('100%')
     }
-    .width('100%').height('100%')
   }
 }

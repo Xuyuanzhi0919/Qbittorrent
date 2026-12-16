@@ -267,7 +267,7 @@ export class HttpClient {
 
   private handleResponse(response: http.HttpResponse): ApiResult<string> {
     const statusCode: number = response.responseCode as number;
-    if (statusCode === 200 || statusCode === 201 || statusCode === 204) {
+    if (statusCode >= 200 && statusCode < 300) {
       const result: string = this.responseResultToString(response);
       return ApiResult.ok<string>(result, statusCode);
     }

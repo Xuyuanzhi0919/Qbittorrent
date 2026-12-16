@@ -53,8 +53,8 @@
     { "name": "dashboard_surface_danger", "value": "#FEF2F2" },
     { "name": "dashboard_border", "value": "#E6E9EF" },
     { "name": "dashboard_border_soft", "value": "#EDF2F7" },
-    { "name": "dashboard_overlay", "value": "#0F172A33" },
-    { "name": "dashboard_shadow", "value": "#1D4ED814" },
+    { "name": "dashboard_overlay", "value": "#5C0B1324" },
+    { "name": "dashboard_shadow", "value": "#141D4ED8" },
     { "name": "dashboard_decor_primary", "value": "#DCEAFF" },
     { "name": "dashboard_decor_secondary", "value": "#EDF4FF" },
     { "name": "dashboard_progress_track", "value": "#E8EEF7" },
@@ -63,7 +63,7 @@
     { "name": "dashboard_primary_action_fg", "value": "#FFFFFF" },
     { "name": "download_selected_bg", "value": "#F4F8FF" },
     { "name": "download_selected_border", "value": "#BDD6FF" },
-    { "name": "download_overlay", "value": "#0F172A33" },
+    { "name": "download_overlay", "value": "#5C0B1324" },
     { "name": "download_sheet_handle", "value": "#C9D9F2" },
     { "name": "download_sheet_backdrop", "value": "#E5EAF3" },
     { "name": "download_sheet_surface", "value": "#FBFDFF" },
@@ -75,6 +75,13 @@
     { "name": "glass_bg_card", "value": "#33FFFFFF" },
     { "name": "glass_bg_chip", "value": "#59FFFFFF" },
     { "name": "glass_bg_elevated", "value": "#8CFFFFFF" },
-    { "name": "glass_border", "value": "#73FFFFFF" }
+    { "name": "glass_border", "value": "#73FFFFFF" },
+    { "name": "modal_surface_bg", "value": "#EBF4F8FF" },
+    { "name": "modal_surface_top", "value": "#F0EBF4FF" },
+    { "name": "modal_surface_bottom", "value": "#F2FFFFFF" },
+    { "name": "modal_surface_border", "value": "#CCFFFFFF" },
+    { "name": "modal_shadow", "value": "#300B1324" },
+    { "name": "modal_handle", "value": "#4764748B" },
+    { "name": "modal_input_bg", "value": "#B8FFFFFF" }
   ]
 }

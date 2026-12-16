@@ -12,6 +12,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { vibrator } from '@kit.SensorServiceKit';
 
 import { ProgressBar } from '../components/ProgressBar';
+import { FloatingBottomSheet, CenterAlertDialog } from '../components/ModalContainer';
 
 @Component
 export struct DashboardPage {
@@ -379,6 +380,14 @@ export struct DashboardPage {
     try {
       const torrents: TorrentInfo[] = await this.service.fetchTorrentList();
       let info: TransferInfo | null = this.service.getLastSyncedTransferInfo();
+      if (info === null || info.free_space_on_disk < 0) {
+        this.service.resetSyncCache();
+        await this.service.fetchSyncedTorrentList();
+        const refreshedInfo: TransferInfo | null = this.service.getLastSyncedTransferInfo();
+        if (refreshedInfo !== null) {
+          info = refreshedInfo;
+        }
+      }
       if (info === null) {
         info = await this.service.fetchTransferInfo();
       }
@@ -389,7 +398,9 @@ export struct DashboardPage {
         this.ulData = info.up_info_data;
         this.dlRateLimit = info.dl_rate_limit;
         this.ulRateLimit = info.up_rate_limit;
-        this.freeSpaceOnDisk = info.free_space_on_disk;
+        if (info.free_space_on_disk >= 0) {
+          this.freeSpaceOnDisk = info.free_space_on_disk;
+        }
         this.altSpeedEnabled = info.use_alt_speed_limits;
         this.dhtNodes = info.dht_nodes;
         this.connectionStatus = info.connection_status;
@@ -819,16 +830,15 @@ export struct DashboardPage {
 
   @Builder
   deleteConfirmDialog() {
-    Stack({ alignContent: Alignment.Center }) {
-      Row()
-        .width('100%')
-        .height('100%')
-        .backgroundColor($r('app.color.dashboard_overlay'))
-        .onClick(() => {
-          this.cancelDeleteTorrent();
-        })
-
-      Column({ space: 14 }) {
+    CenterAlertDialog({
+      iconResource: $r('sys.symbol.trash'),
+      iconColor: $r('app.color.error_color'),
+      iconBgColor: $r('app.color.dashboard_surface_danger'),
+      onDismiss: () => {
+        this.cancelDeleteTorrent();
+      }
+    }) {
+      Column({ space: 6 }) {
         Text('删除任务')
           .fontSize(18)
           .fontWeight(FontWeight.Bold)
@@ -837,38 +847,39 @@ export struct DashboardPage {
           .fontSize(13)
           .fontWeight(FontWeight.Normal)
           .fontColor($r('app.color.text_secondary'))
-        Row({ space: 10 }) {
-          Button('取消')
-            .layoutWeight(1)
-            .height(42)
-            .fontSize(14)
-            .fontColor($r('app.color.text_primary'))
-            .backgroundColor($r('app.color.dashboard_surface_muted'))
-            .borderRadius(999)
-            .onClick(() => {
-              this.cancelDeleteTorrent();
-            })
-          Button('删除')
-            .layoutWeight(1)
-            .height(42)
-            .fontSize(14)
-            .fontColor($r('app.color.tab_active_fg'))
-            .backgroundColor($r('app.color.error_color'))
-            .borderRadius(999)
-            .onClick(() => {
-              this.confirmDeleteTorrent();
-            })
-        }
-        .width('100%')
+          .textAlign(TextAlign.Center)
       }
-      .width(280)
-      .padding(18)
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius(24)
-      .alignItems(HorizontalAlign.Start)
+      .width('100%')
+      .alignItems(HorizontalAlign.Center)
+
+      Row({ space: 10 }) {
+        Button('取消')
+          .layoutWeight(1)
+          .height(44)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+          .backgroundColor($r('app.color.modal_input_bg'))
+          .border({ width: 1, color: $r('app.color.dashboard_border') })
+          .borderRadius(999)
+          .onClick(() => {
+            this.cancelDeleteTorrent();
+          })
+        Button('删除')
+          .layoutWeight(1)
+          .height(44)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.tab_active_fg'))
+          .backgroundColor($r('app.color.error_color'))
+          .borderRadius(999)
+          .onClick(() => {
+            this.confirmDeleteTorrent();
+          })
+      }
+      .width('100%')
+      .margin({ top: 4 })
     }
-    .width('100%')
-    .height('100%')
   }
 
   @Builder
@@ -1046,10 +1057,37 @@ export struct DashboardPage {
         .alignItems(VerticalAlign.Bottom)
 
         Row({ space: 8 }) {
-          this.heroMetricChip('平均速率', this.getAverageSpeedText())
-          this.heroMetricChip('峰值速率', this.getPeakSpeedText())
-          this.heroMetricChip('剩余磁盘', this.freeSpaceOnDisk >= 0 ? FormatUtils.formatFileSize(this.freeSpaceOnDisk) : '--')
+          Column({ space: 3 }) {
+            Text('平均速率').fontSize(10).fontColor('#BFDBFE')
+            Text(this.getAverageSpeedText())
+              .fontSize(13).minFontSize(10).maxFontSize(13)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontWeight(FontWeight.Bold)
+              .fontColor(Color.White).width('100%')
+          }
+          .layoutWeight(1).height(46).alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.Center)
+          .padding({ left: 10, right: 6 }).backgroundColor('#29FFFFFF').borderRadius(12)
+
+          Column({ space: 3 }) {
+            Text('峰值速率').fontSize(10).fontColor('#BFDBFE')
+            Text(this.getPeakSpeedText())
+              .fontSize(13).minFontSize(10).maxFontSize(13)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontWeight(FontWeight.Bold)
+              .fontColor(Color.White).width('100%')
+          }
+          .layoutWeight(1).height(46).alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.Center)
+          .padding({ left: 10, right: 6 }).backgroundColor('#29FFFFFF').borderRadius(12)
+
+          Column({ space: 3 }) {
+            Text('剩余磁盘').fontSize(10).fontColor('#BFDBFE')
+            Text(this.freeSpaceOnDisk >= 0 ? FormatUtils.formatFileSize(this.freeSpaceOnDisk) : '--')
+              .fontSize(13).minFontSize(10).maxFontSize(13)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontWeight(FontWeight.Bold)
+              .fontColor(Color.White).width('100%')
+          }
+          .layoutWeight(1).height(46).alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.Center)
+          .padding({ left: 10, right: 6 }).backgroundColor('#29FFFFFF').borderRadius(12)
         }
+        .width('100%')
         .margin({ top: 4 })
 
         if (this.showStats) {
@@ -1180,58 +1218,109 @@ export struct DashboardPage {
   }
 
   @Builder
-  heroMetricChip(label: string, value: string) {
-    Column({ space: 3 }) {
-      Text(label).fontSize(10).fontColor('#BFDBFE')
-      Text(value).minFontSize(10).maxFontSize(13)
-        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontWeight(FontWeight.Bold)
-        .fontColor(Color.White)
-    }
-    .layoutWeight(1).height(46).alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.Center)
-    .padding({ left: 10, right: 6 }).backgroundColor('#29FFFFFF').borderRadius(12)
-  }
-
-  @Builder
   bentoGrid() {
     Column({ space: 9 }) {
       Row({ space: 10 }) {
-        this.metricCard('下载速度', this.formatHeroMetricSpeed(this.dlSpeed),
-          this.dlRateLimit > 0 ? `限速 ${this.formatDashboardSpeed(this.dlRateLimit)}` : '不限速', $r('app.media.tp_down'))
-        this.metricCard('上传速度', this.formatHeroMetricSpeed(this.ulSpeed),
-          this.ulRateLimit > 0 ? `限速 ${this.formatDashboardSpeed(this.ulRateLimit)}` : '不限速', $r('app.media.tp_up'))
+        Column({ space: 4 }) {
+          Row({ space: 6 }) {
+            Image($r('app.media.tp_down')).width(7).height(7)
+            Text('下载速度').fontSize(12).fontColor($r('app.color.text_secondary'))
+          }
+          Text(this.formatHeroMetricSpeed(this.dlSpeed))
+            .fontSize(20).minFontSize(13).maxFontSize(20).fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+          Text(this.dlRateLimit > 0 ? `限速 ${this.formatDashboardSpeed(this.dlRateLimit)}` : '不限速')
+            .fontSize(11).fontColor($r('app.color.text_hint'))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+        }
+        .layoutWeight(1).height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor($r('app.color.card_background')).borderRadius(20)
+        .border({ width: 1, color: $r('app.color.dashboard_border') })
+        .visualEffect(
+          new hdsEffect.HdsEffectBuilder()
+            .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+            .buildEffect()
+        )
+
+        Column({ space: 4 }) {
+          Row({ space: 6 }) {
+            Image($r('app.media.tp_up')).width(7).height(7)
+            Text('上传速度').fontSize(12).fontColor($r('app.color.text_secondary'))
+          }
+          Text(this.formatHeroMetricSpeed(this.ulSpeed))
+            .fontSize(20).minFontSize(13).maxFontSize(20).fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+          Text(this.ulRateLimit > 0 ? `限速 ${this.formatDashboardSpeed(this.ulRateLimit)}` : '不限速')
+            .fontSize(11).fontColor($r('app.color.text_hint'))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+        }
+        .layoutWeight(1).height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor($r('app.color.card_background')).borderRadius(20)
+        .border({ width: 1, color: $r('app.color.dashboard_border') })
+        .visualEffect(
+          new hdsEffect.HdsEffectBuilder()
+            .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+            .buildEffect()
+        )
       }
+      .width('100%')
+
       Row({ space: 10 }) {
-        this.metricCard('进行中任务', `${this.downloadingCount} / ${this.totalTorrentCount}`,
-          `${this.pausedCount} 已暂停 · ${this.seedingCount} 做种`, $r('app.media.tp_tasks'))
-        this.metricCard('DHT 节点', this.dhtNodes.toString(),
-          this.dhtNodes > 200 ? '网络健康' : this.dhtNodes > 30 ? '已连接' : '搜索中', $r('app.media.tp_dht'))
+        Column({ space: 4 }) {
+          Row({ space: 6 }) {
+            Image($r('app.media.tp_tasks')).width(7).height(7)
+            Text('进行中任务').fontSize(12).fontColor($r('app.color.text_secondary'))
+          }
+          Text(`${this.downloadingCount} / ${this.totalTorrentCount}`)
+            .fontSize(20).minFontSize(13).maxFontSize(20).fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+          Text(`${this.pausedCount} 已暂停 · ${this.seedingCount} 做种`)
+            .fontSize(11).fontColor($r('app.color.text_hint'))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+        }
+        .layoutWeight(1).height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor($r('app.color.card_background')).borderRadius(20)
+        .border({ width: 1, color: $r('app.color.dashboard_border') })
+        .visualEffect(
+          new hdsEffect.HdsEffectBuilder()
+            .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+            .buildEffect()
+        )
+
+        Column({ space: 4 }) {
+          Row({ space: 6 }) {
+            Image($r('app.media.tp_dht')).width(7).height(7)
+            Text('DHT 节点').fontSize(12).fontColor($r('app.color.text_secondary'))
+          }
+          Text(this.dhtNodes.toString())
+            .fontSize(20).minFontSize(13).maxFontSize(20).fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+          Text(this.dhtNodes > 200 ? '网络健康' : this.dhtNodes > 30 ? '已连接' : '搜索中')
+            .fontSize(11).fontColor($r('app.color.text_hint'))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+        }
+        .layoutWeight(1).height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor($r('app.color.card_background')).borderRadius(20)
+        .border({ width: 1, color: $r('app.color.dashboard_border') })
+        .visualEffect(
+          new hdsEffect.HdsEffectBuilder()
+            .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+            .buildEffect()
+        )
       }
+      .width('100%')
     }
+    .width('100%')
     .opacity(this.bentoOpacity)
     .translate({ y: this.bentoOffsetY })
-  }
-
-  @Builder
-  metricCard(title: string, value: string, caption: string, dot: Resource) {
-    Column({ space: 4 }) {
-      Row({ space: 6 }) {
-        Image(dot).width(7).height(7)
-        Text(title).fontSize(12).fontColor($r('app.color.text_secondary'))
-      }
-      Text(value).minFontSize(13).maxFontSize(20).fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      Text(caption).fontSize(11).fontColor($r('app.color.text_hint'))
-        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-    }
-    .layoutWeight(1).height(83).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
-    .justifyContent(FlexAlign.Center)
-    .backgroundColor($r('app.color.card_background')).borderRadius(20)
-    .border({ width: 1, color: $r('app.color.dashboard_border') })
-    .visualEffect(
-      new hdsEffect.HdsEffectBuilder()
-        .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
-        .buildEffect()
-    )
   }
 
   @Builder
@@ -1495,38 +1584,15 @@ export struct DashboardPage {
 
   @Builder
   globalLimitSheet() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Row()
-        .width('100%')
-        .height('100%')
-        .backgroundColor($r('app.color.dashboard_overlay'))
-        .transition(TransitionEffect.opacity(0).animation({ duration: 260, curve: Curve.EaseOut }))
-        .onClick(() => {
-          if (!this.isSettingGlobalLimit) {
-            this.showGlobalLimitSheet = false;
-          }
-        })
-
-      Column() {
-        Row()
-          .width(36)
-          .height(4)
-          .backgroundColor($r('app.color.dashboard_border'))
-          .borderRadius(2)
-          .alignSelf(ItemAlign.Center)
-          .margin({ top: 10, bottom: 4 })
-
-        this.globalLimitSheetContent()
+    FloatingBottomSheet({
+      onDismiss: () => {
+        if (!this.isSettingGlobalLimit) {
+          this.showGlobalLimitSheet = false;
+        }
       }
-      .width('100%')
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
-      .transition(
-        TransitionEffect.translate({ y: 700 }).animation({ duration: 340, curve: Curve.FastOutSlowIn })
-      )
+    }) {
+      this.globalLimitSheetContent()
     }
-    .width('100%')
-    .height('100%')
   }
 
   @Builder
@@ -1620,7 +1686,7 @@ export struct DashboardPage {
         })
     }
     .width('100%')
-    .padding({ left: 24, right: 24, top: 12, bottom: 36 })
+    .padding({ top: 4, bottom: 4 })
   }
 
   @Builder

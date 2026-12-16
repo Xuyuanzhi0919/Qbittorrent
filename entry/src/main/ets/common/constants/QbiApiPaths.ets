@@ -34,6 +34,8 @@ export class QbiApiPaths {
   static readonly SYNC_MAIN_DATA: string = '/api/v2/sync/maindata';
   static readonly APP_VERSION: string = '/api/v2/app/version';
   static readonly APP_WEB_API_VERSION: string = '/api/v2/app/webapiVersion';
+  static readonly APP_PREFERENCES: string = '/api/v2/app/preferences';
+  static readonly APP_SET_PREFERENCES: string = '/api/v2/app/setPreferences';
   static readonly TORRENTS_CATEGORIES: string = '/api/v2/torrents/categories';
   static readonly TORRENT_CREATE_CATEGORY: string = '/api/v2/torrents/createCategory';
   static readonly TORRENT_REMOVE_CATEGORIES: string = '/api/v2/torrents/removeCategories';
@@ -61,4 +63,8 @@ export class QbiApiPaths {
   static readonly SEARCH_RESULTS: string = '/api/v2/search/results';
   static readonly SEARCH_DELETE: string = '/api/v2/search/delete';
   static readonly SEARCH_PLUGINS: string = '/api/v2/search/plugins';
+  static readonly SEARCH_INSTALL_PLUGIN: string = '/api/v2/search/installPlugin';
+  static readonly SEARCH_UNINSTALL_PLUGIN: string = '/api/v2/search/uninstallPlugin';
+  static readonly SEARCH_ENABLE_PLUGIN: string = '/api/v2/search/enablePlugin';
+  static readonly SEARCH_UPDATE_PLUGINS: string = '/api/v2/search/updatePlugins';
 }

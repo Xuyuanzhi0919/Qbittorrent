@@ -357,4 +357,41 @@ export class PreferencesStore {
       return '';
     }
   }
+
+  async loadPushedDownloadKeys(): Promise<string[]> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return [];
+    }
+    try {
+      const raw: string = await this.prefs.get('pushed_download_keys', '') as string;
+      if (raw.length === 0) {
+        return [];
+      }
+      const parsed: Object[] = JSON.parse(raw) as Object[];
+      const keys: string[] = [];
+      for (const item of parsed) {
+        if (typeof item === 'string' && (item as string).length > 0) {
+          keys.push(item as string);
+        }
+      }
+      return keys;
+    } catch (_err) {
+      return [];
+    }
+  }
+
+  async savePushedDownloadKeys(keys: string[]): Promise<void> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return;
+    }
+    try {
+      const trimmed: string[] = keys.length > 500 ? keys.slice(keys.length - 500) : keys;
+      await this.prefs.put('pushed_download_keys', JSON.stringify(trimmed));
+      await this.prefs.flush();
+    } catch (err) {
+      Logger.error('Failed to save pushed_download_keys: ' + JSON.stringify(err));
+    }
+  }
 }

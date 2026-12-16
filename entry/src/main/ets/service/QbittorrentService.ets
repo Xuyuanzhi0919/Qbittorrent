@@ -10,6 +10,7 @@ import { SyncMainData } from '../model/SyncMainData';
 import { RssFeed } from '../model/RssFeed';
 import { RssRule } from '../model/RssRule';
 import { SearchPlugin, SearchResultsPage } from '../model/SearchResult';
+import { ServerPreferences } from '../model/ServerPreferences';
 import { ApiResult } from '../model/ApiResult';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppConstants } from '../common/constants/AppConstants';
@@ -659,12 +660,54 @@ export class QbittorrentService {
     return result.success && result.data !== null ? result.data : [];
   }
 
-  async startSearch(pattern: string): Promise<number> {
+  async startSearch(pattern: string, plugins: string = 'enabled', category: string = 'all'): Promise<number> {
     if (!this.connectionManager.isConnected) {
       return -1;
     }
-    const result: ApiResult<number> = await this.executeWithAuthRetry<number>(() => this.getApi().startSearch(pattern));
+    const result: ApiResult<number> = await this.executeWithAuthRetry<number>(
+      () => this.getApi().startSearch(pattern, plugins, category)
+    );
     return result.success && result.data !== null ? result.data : -1;
+  }
+
+  async installSearchPlugins(sources: string[]): Promise<boolean> {
+    if (!this.connectionManager.isConnected || sources.length === 0) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(
+      () => this.getApi().installSearchPlugins(sources)
+    );
+    return result.success;
+  }
+
+  async uninstallSearchPlugins(names: string[]): Promise<boolean> {
+    if (!this.connectionManager.isConnected || names.length === 0) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(
+      () => this.getApi().uninstallSearchPlugins(names)
+    );
+    return result.success;
+  }
+
+  async enableSearchPlugins(names: string[], enable: boolean): Promise<boolean> {
+    if (!this.connectionManager.isConnected || names.length === 0) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(
+      () => this.getApi().enableSearchPlugins(names, enable)
+    );
+    return result.success;
+  }
+
+  async updateSearchPlugins(): Promise<boolean> {
+    if (!this.connectionManager.isConnected) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(
+      () => this.getApi().updateSearchPlugins()
+    );
+    return result.success;
   }
 
   async fetchSearchResults(searchId: number, limit: number = 60, offset: number = 0): Promise<SearchResultsPage | null> {
@@ -791,6 +834,30 @@ export class QbittorrentService {
       return torrent.progress;
     }
     return 0;
+  }
+
+  async fetchServerPreferences(): Promise<ServerPreferences | null> {
+    if (!this.connectionManager.isConnected) {
+      return null;
+    }
+    const result: ApiResult<ServerPreferences> = await this.executeWithAuthRetry<ServerPreferences>(
+      () => this.getApi().getAppPreferences()
+    );
+    if (result.success) {
+      return result.data;
+    }
+    hilog.error(AppConstants.LOG_DOMAIN, AppConstants.LOG_TAG, `fetchServerPreferences failed: ${result.error}`);
+    return null;
+  }
+
+  async updateServerPreferences(patch: Record<string, Object>): Promise<boolean> {
+    if (!this.connectionManager.isConnected) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(
+      () => this.getApi().setAppPreferences(patch)
+    );
+    return result.success;
   }
 
   resetSyncCache(): void {

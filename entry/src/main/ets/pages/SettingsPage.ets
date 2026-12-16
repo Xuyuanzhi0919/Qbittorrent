@@ -6,9 +6,11 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { ConnectionManager } from '../service/ConnectionManager';
 import { QbittorrentService } from '../service/QbittorrentService';
 import { ServerConfig } from '../model/ServerConfig';
+import { ServerPreferences } from '../model/ServerPreferences';
 import { PreferencesStore } from '../store/PreferencesStore';
 import { AppConstants } from '../common/constants/AppConstants';
 import { AppService } from './Index';
+import { FloatingBottomSheet, CenterAlertDialog } from '../components/ModalContainer';
 
 @Component
 export struct SettingsPage {
@@ -26,6 +28,19 @@ export struct SettingsPage {
   @State actionMessage: string = '';
   @State @Watch('onAnySheetChanged') showDisconnectConfirm: boolean = false;
   @State @Watch('onAnySheetChanged') showServerListSheet: boolean = false;
+  @State @Watch('onAnySheetChanged') showServerPrefsSheet: boolean = false;
+  @State serverPrefsSummary: string = '定时限速排期 · 默认保存路径';
+  @State isLoadingServerPrefs: boolean = false;
+  @State isSavingServerPrefs: boolean = false;
+  @State prefSchedulerEnabled: boolean = false;
+  @State prefSchedulerDays: number = 0;
+  @State prefFromHourInput: string = '8';
+  @State prefToHourInput: string = '23';
+  @State prefAltDlKbsInput: string = '512';
+  @State prefAltUlKbsInput: string = '128';
+  @State prefSavePathInput: string = '';
+  @State prefMaxActiveDlInput: string = '3';
+  @State prefsIconTick: number = 0;
   @State savedServers: ServerConfig[] = [];
   @State isSwitchingServer: boolean = false;
   @State pollingBarWidth: number = 0;
@@ -156,12 +171,99 @@ export struct SettingsPage {
     if (!this.isConnected) {
       this.serverVersion = '';
       this.webApiVersion = '';
+      this.serverPrefsSummary = '定时限速排期 · 默认保存路径';
       return;
     }
     const appVer: string = await this.service.getVersion();
     const apiVer: string = await this.service.getWebApiVersion();
     this.serverVersion = appVer.trim();
     this.webApiVersion = apiVer.trim();
+    const prefs: ServerPreferences | null = await this.service.fetchServerPreferences();
+    if (prefs !== null) {
+      this.applyLoadedServerPrefs(prefs);
+    }
+  }
+
+  private applyLoadedServerPrefs(prefs: ServerPreferences): void {
+    this.prefSchedulerEnabled = prefs.scheduler_enabled;
+    this.prefSchedulerDays = prefs.scheduler_days <= 2 ? prefs.scheduler_days : 0;
+    this.prefFromHourInput = prefs.schedule_from_hour.toString();
+    this.prefToHourInput = prefs.schedule_to_hour.toString();
+    this.prefAltDlKbsInput = prefs.alt_dl_limit > 0 ? Math.round(prefs.alt_dl_limit / 1024).toString() : '0';
+    this.prefAltUlKbsInput = prefs.alt_up_limit > 0 ? Math.round(prefs.alt_up_limit / 1024).toString() : '0';
+    this.prefSavePathInput = prefs.save_path;
+    this.prefMaxActiveDlInput = prefs.max_active_downloads.toString();
+    this.serverPrefsSummary = prefs.getScheduleSummary();
+  }
+
+  private async openServerPrefsSheet(): Promise<void> {
+    if (!this.isConnected) {
+      this.showActionMessage('请先连接 qBittorrent 服务器');
+      return;
+    }
+    this.showServerPrefsSheet = true;
+    this.isLoadingServerPrefs = true;
+    const prefs: ServerPreferences | null = await this.service.fetchServerPreferences();
+    this.isLoadingServerPrefs = false;
+    if (prefs !== null) {
+      this.applyLoadedServerPrefs(prefs);
+    }
+  }
+
+  private parseClampedInt(raw: string, min: number, max: number, fallback: number): number {
+    const parsed: number = parseInt(raw.trim());
+    if (isNaN(parsed)) {
+      return fallback;
+    }
+    if (parsed < min) {
+      return min;
+    }
+    if (parsed > max) {
+      return max;
+    }
+    return parsed;
+  }
+
+  private async handleSaveServerPrefs(): Promise<void> {
+    if (this.isSavingServerPrefs) {
+      return;
+    }
+    this.triggerHaptic();
+    const fromHour: number = this.parseClampedInt(this.prefFromHourInput, 0, 23, 8);
+    const toHour: number = this.parseClampedInt(this.prefToHourInput, 0, 23, 23);
+    const altDlKbs: number = this.parseClampedInt(this.prefAltDlKbsInput, 0, 1048576, 0);
+    const altUlKbs: number = this.parseClampedInt(this.prefAltUlKbsInput, 0, 1048576, 0);
+    const maxActiveDl: number = this.parseClampedInt(this.prefMaxActiveDlInput, -1, 500, 3);
+
+    const patch: Record<string, Object> = {
+      'scheduler_enabled': this.prefSchedulerEnabled,
+      'scheduler_days': this.prefSchedulerDays,
+      'schedule_from_hour': fromHour,
+      'schedule_from_min': 0,
+      'schedule_to_hour': toHour,
+      'schedule_to_min': 0,
+      'alt_dl_limit': altDlKbs * 1024,
+      'alt_up_limit': altUlKbs * 1024,
+      'max_active_downloads': maxActiveDl
+    };
+    const trimmedPath: string = this.prefSavePathInput.trim();
+    if (trimmedPath.length > 0) {
+      patch['save_path'] = trimmedPath;
+    }
+
+    this.isSavingServerPrefs = true;
+    const ok: boolean = await this.service.updateServerPreferences(patch);
+    this.isSavingServerPrefs = false;
+    if (ok) {
+      this.showServerPrefsSheet = false;
+      const latest: ServerPreferences | null = await this.service.fetchServerPreferences();
+      if (latest !== null) {
+        this.applyLoadedServerPrefs(latest);
+      }
+      this.showActionMessage('服务端参数已保存');
+    } else {
+      this.showActionMessage('保存服务端参数失败');
+    }
   }
 
   aboutToDisappear(): void {
@@ -177,7 +279,7 @@ export struct SettingsPage {
   }
 
   private onAnySheetChanged(): void {
-    AppStorage.setOrCreate('showRootTabBar', !this.showDisconnectConfirm && !this.showServerListSheet);
+    AppStorage.setOrCreate('showRootTabBar', !this.showDisconnectConfirm && !this.showServerListSheet && !this.showServerPrefsSheet);
   }
 
   private async handleSwitchServer(serverId: string): Promise<void> {
@@ -331,7 +433,7 @@ export struct SettingsPage {
       .width('100%')
       .height('100%')
       .backgroundColor(Color.Transparent)
-      .blur(this.showDisconnectConfirm || this.showServerListSheet ? 16 : 0)
+      .blur(this.showDisconnectConfirm || this.showServerListSheet || this.showServerPrefsSheet ? 16 : 0)
       .animation({ duration: 220, curve: Curve.EaseOut })
 
       // Subtle non-intrusive floating toast capsule (never pushes layout)
@@ -344,6 +446,9 @@ export struct SettingsPage {
       }
       if (this.showServerListSheet) {
         this.serverListSheet()
+      }
+      if (this.showServerPrefsSheet) {
+        this.serverPrefsSheet()
       }
     }
     .width('100%')
@@ -518,6 +623,15 @@ export struct SettingsPage {
         this.searchIconTick += 1;
         AppService.pushPage('TorrentSearch');
       })
+
+      Divider()
+        .color($r('app.color.dashboard_border_soft'))
+        .margin({ left: 58 })
+
+      this.settingsRow('服务端参数与定时限速', this.serverPrefsSummary, $r('sys.symbol.slider_horizontal_2'), this.prefsIconTick, () => {
+        this.prefsIconTick += 1;
+        this.openServerPrefsSheet();
+      })
     }
     .width('100%')
     .backgroundColor($r('app.color.card_background'))
@@ -665,80 +779,71 @@ export struct SettingsPage {
 
   @Builder
   disconnectConfirmDialog() {
-    Stack({ alignContent: Alignment.Center }) {
-      Row()
-        .width('100%')
-        .height('100%')
-        .backgroundColor($r('app.color.dashboard_overlay'))
-        .onClick(() => {
-          if (!this.isDisconnecting) {
-            this.showDisconnectConfirm = false;
-          }
-        })
-
-      Column({ space: 16 }) {
-        Column({ space: 6 }) {
-          Text('断开服务器')
-            .fontSize(18)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.text_primary'))
-          Text('将断开当前 qBittorrent 连接，并返回服务器配置页。')
-            .fontSize(13)
-            .fontColor($r('app.color.text_secondary'))
+    CenterAlertDialog({
+      iconResource: $r('sys.symbol.power'),
+      iconColor: $r('app.color.error_color'),
+      iconBgColor: $r('app.color.dashboard_surface_danger'),
+      onDismiss: () => {
+        if (!this.isDisconnecting) {
+          this.showDisconnectConfirm = false;
         }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-
-        Row({ space: 10 }) {
-          Button('取消')
-            .layoutWeight(1)
-            .height(44)
-            .fontSize(14)
-            .fontColor($r('app.color.text_primary'))
-            .backgroundColor($r('app.color.dashboard_surface_muted'))
-            .borderRadius(999)
-            .enabled(!this.isDisconnecting)
-            .onClick(() => {
-              this.showDisconnectConfirm = false;
-            })
-
-          Button(this.isDisconnecting ? '断开中…' : '确认断开')
-            .layoutWeight(1)
-            .height(44)
-            .fontSize(14)
-            .fontColor($r('app.color.tab_active_fg'))
-            .backgroundColor($r('app.color.error_color'))
-            .borderRadius(999)
-            .enabled(!this.isDisconnecting)
-            .onClick(() => {
-              this.handleDisconnect();
-            })
-        }
-        .width('100%')
       }
-      .width(290)
-      .padding(20)
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius(24)
-      .alignItems(HorizontalAlign.Start)
+    }) {
+      Column({ space: 6 }) {
+        Text('断开服务器')
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary'))
+        Text('将断开当前 qBittorrent 连接，并返回服务器配置页。')
+          .fontSize(13)
+          .fontColor($r('app.color.text_secondary'))
+          .textAlign(TextAlign.Center)
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Center)
+
+      Row({ space: 10 }) {
+        Button('取消')
+          .layoutWeight(1)
+          .height(44)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+          .backgroundColor($r('app.color.modal_input_bg'))
+          .border({ width: 1, color: $r('app.color.dashboard_border') })
+          .borderRadius(999)
+          .enabled(!this.isDisconnecting)
+          .onClick(() => {
+            this.showDisconnectConfirm = false;
+          })
+
+        Button(this.isDisconnecting ? '断开中…' : '确认断开')
+          .layoutWeight(1)
+          .height(44)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.tab_active_fg'))
+          .backgroundColor($r('app.color.error_color'))
+          .borderRadius(999)
+          .enabled(!this.isDisconnecting)
+          .onClick(() => {
+            this.handleDisconnect();
+          })
+      }
+      .width('100%')
+      .margin({ top: 4 })
     }
-    .width('100%')
-    .height('100%')
   }
 
   @Builder
   serverListSheet() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Row()
-        .width('100%')
-        .height('100%')
-        .backgroundColor($r('app.color.dashboard_overlay'))
-        .onClick(() => {
-          if (!this.isSwitchingServer) {
-            this.showServerListSheet = false;
-          }
-        })
-
+    FloatingBottomSheet({
+      onDismiss: () => {
+        if (!this.isSwitchingServer) {
+          this.showServerListSheet = false;
+        }
+      }
+    }) {
       Column({ space: 14 }) {
         Row() {
           Text('已保存的服务器')
@@ -750,6 +855,9 @@ export struct SettingsPage {
             .fontSize(13)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.accent_color'))
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .backgroundColor($r('app.color.dashboard_surface_info'))
+            .borderRadius(999)
             .onClick(() => {
               this.showServerListSheet = false;
               this.openServerConfig();
@@ -816,19 +924,175 @@ export struct SettingsPage {
               }
               .width('100%')
               .padding(12)
-              .backgroundColor($r('app.color.dashboard_surface_soft'))
-              .borderRadius(14)
+              .backgroundColor($r('app.color.modal_input_bg'))
+              .border({ width: 1, color: $r('app.color.dashboard_border_soft') })
+              .borderRadius(16)
             }, (srv: ServerConfig) => srv.id)
           }
           .width('100%')
         }
       }
       .width('100%')
-      .padding({ left: 20, right: 20, top: 18, bottom: 38 })
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius({ topLeft: 24, topRight: 24, bottomLeft: 0, bottomRight: 0 })
     }
-    .width('100%')
-    .height('100%')
+  }
+
+  @Builder
+  serverPrefsSheet() {
+    FloatingBottomSheet({
+      onDismiss: () => {
+        if (!this.isSavingServerPrefs) {
+          this.showServerPrefsSheet = false;
+        }
+      }
+    }) {
+      Column({ space: 12 }) {
+        Row() {
+          Column({ space: 2 }) {
+            Text('服务端参数与定时限速')
+              .fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+            Text('基于 qBittorrent app/preferences 实时同步')
+              .fontSize(12).fontColor($r('app.color.text_secondary'))
+          }
+          .alignItems(HorizontalAlign.Start)
+          Blank()
+          Text('关闭')
+            .fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_secondary'))
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .backgroundColor($r('app.color.modal_input_bg')).borderRadius(999)
+            .onClick(() => {
+              if (!this.isSavingServerPrefs) {
+                this.showServerPrefsSheet = false;
+              }
+            })
+        }.width('100%')
+
+        if (this.isLoadingServerPrefs) {
+          Row({ space: 8 }) {
+            LoadingProgress().width(22).height(22).color($r('app.color.accent_color'))
+            Text('正在读取服务端配置…').fontSize(13).fontColor($r('app.color.text_secondary'))
+          }
+          .width('100%').justifyContent(FlexAlign.Center).padding({ top: 24, bottom: 24 })
+        } else {
+          Scroll() {
+            Column({ space: 12 }) {
+              // Scheduler master toggle
+              Row() {
+                Column({ space: 2 }) {
+                  Text('启用定时限速排期')
+                    .fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+                  Text('按设定周期与时段自动切换备用限速')
+                    .fontSize(11).fontColor($r('app.color.text_secondary'))
+                }
+                .alignItems(HorizontalAlign.Start).layoutWeight(1)
+                Toggle({ type: ToggleType.Switch, isOn: this.prefSchedulerEnabled })
+                  .selectedColor($r('app.color.accent_color'))
+                  .onChange((val: boolean) => {
+                    this.prefSchedulerEnabled = val;
+                  })
+              }
+              .width('100%').padding(12)
+              .backgroundColor($r('app.color.modal_input_bg'))
+              .border({ width: 1, color: $r('app.color.dashboard_border_soft') })
+              .borderRadius(14)
+
+              // Schedule days chips
+              Row({ space: 8 }) {
+                ForEach([0, 1, 2], (dayCode: number) => {
+                  Text(ServerPreferences.formatSchedulerDays(dayCode))
+                    .layoutWeight(1)
+                    .textAlign(TextAlign.Center)
+                    .fontSize(12)
+                    .fontWeight(this.prefSchedulerDays === dayCode ? FontWeight.Bold : FontWeight.Medium)
+                    .fontColor(this.prefSchedulerDays === dayCode ? $r('app.color.tab_active_fg') : $r('app.color.text_primary'))
+                    .padding({ top: 8, bottom: 8 })
+                    .backgroundColor(this.prefSchedulerDays === dayCode ? $r('app.color.accent_color') : $r('app.color.modal_input_bg'))
+                    .border({ width: 1, color: this.prefSchedulerDays === dayCode ? $r('app.color.accent_color') : $r('app.color.dashboard_border') })
+                    .borderRadius(12)
+                    .onClick(() => {
+                      this.triggerHaptic();
+                      this.prefSchedulerDays = dayCode;
+                    })
+                }, (dayCode: number) => `${dayCode}`)
+              }.width('100%')
+
+              // Time range inputs
+              Row({ space: 10 }) {
+                Column({ space: 4 }) {
+                  Text('开始时段（0-23 点）').fontSize(11).fontColor($r('app.color.text_secondary')).width('100%')
+                  TextInput({ placeholder: '8', text: this.prefFromHourInput })
+                    .type(InputType.Number).height(42).fontColor($r('app.color.text_primary'))
+                    .backgroundColor($r('app.color.modal_input_bg'))
+                    .border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(12)
+                    .onChange((v: string) => { this.prefFromHourInput = v; })
+                }.layoutWeight(1)
+
+                Column({ space: 4 }) {
+                  Text('结束时段（0-23 点）').fontSize(11).fontColor($r('app.color.text_secondary')).width('100%')
+                  TextInput({ placeholder: '23', text: this.prefToHourInput })
+                    .type(InputType.Number).height(42).fontColor($r('app.color.text_primary'))
+                    .backgroundColor($r('app.color.modal_input_bg'))
+                    .border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(12)
+                    .onChange((v: string) => { this.prefToHourInput = v; })
+                }.layoutWeight(1)
+              }.width('100%')
+
+              // Alt speed limits
+              Row({ space: 10 }) {
+                Column({ space: 4 }) {
+                  Text('备用下载限速 (KB/s)').fontSize(11).fontColor($r('app.color.text_secondary')).width('100%')
+                  TextInput({ placeholder: '0 = 不限', text: this.prefAltDlKbsInput })
+                    .type(InputType.Number).height(42).fontColor($r('app.color.text_primary'))
+                    .backgroundColor($r('app.color.modal_input_bg'))
+                    .border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(12)
+                    .onChange((v: string) => { this.prefAltDlKbsInput = v; })
+                }.layoutWeight(1)
+
+                Column({ space: 4 }) {
+                  Text('备用上传限速 (KB/s)').fontSize(11).fontColor($r('app.color.text_secondary')).width('100%')
+                  TextInput({ placeholder: '0 = 不限', text: this.prefAltUlKbsInput })
+                    .type(InputType.Number).height(42).fontColor($r('app.color.text_primary'))
+                    .backgroundColor($r('app.color.modal_input_bg'))
+                    .border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(12)
+                    .onChange((v: string) => { this.prefAltUlKbsInput = v; })
+                }.layoutWeight(1)
+              }.width('100%')
+
+              // Default save path & max active downloads
+              Column({ space: 4 }) {
+                Text('服务端默认保存路径').fontSize(11).fontColor($r('app.color.text_secondary')).width('100%')
+                TextInput({ placeholder: '/downloads', text: this.prefSavePathInput })
+                  .height(42).fontColor($r('app.color.text_primary'))
+                  .backgroundColor($r('app.color.modal_input_bg'))
+                  .border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(12)
+                  .onChange((v: string) => { this.prefSavePathInput = v; })
+              }.width('100%')
+
+              Column({ space: 4 }) {
+                Text('最大同时下载任务数（-1 表示不限）').fontSize(11).fontColor($r('app.color.text_secondary')).width('100%')
+                TextInput({ placeholder: '3', text: this.prefMaxActiveDlInput })
+                  .type(InputType.Number).height(42).fontColor($r('app.color.text_primary'))
+                  .backgroundColor($r('app.color.modal_input_bg'))
+                  .border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(12)
+                  .onChange((v: string) => { this.prefMaxActiveDlInput = v; })
+              }.width('100%')
+            }
+            .width('100%')
+          }
+          .constraintSize({ maxHeight: 380 })
+          .scrollBar(BarState.Off)
+
+          Button(this.isSavingServerPrefs ? '保存中…' : '同步保存到服务端')
+            .width('100%').height(46).fontSize(14).fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.tab_active_fg'))
+            .backgroundColor($r('app.color.accent_color'))
+            .borderRadius(999)
+            .enabled(!this.isSavingServerPrefs)
+            .onClick(() => {
+              this.handleSaveServerPrefs();
+            })
+        }
+      }
+      .width('100%')
+    }
   }
 }

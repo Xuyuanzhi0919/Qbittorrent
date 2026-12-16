@@ -53,7 +53,7 @@
     { "name": "dashboard_surface_danger", "value": "#3B1F24" },
     { "name": "dashboard_border", "value": "#2A303C" },
     { "name": "dashboard_border_soft", "value": "#243244" },
-    { "name": "dashboard_overlay", "value": "#00000066" },
+    { "name": "dashboard_overlay", "value": "#88000000" },
     { "name": "dashboard_shadow", "value": "#40000000" },
     { "name": "dashboard_decor_primary", "value": "#173252" },
     { "name": "dashboard_decor_secondary", "value": "#22314D" },
@@ -63,9 +63,9 @@
     { "name": "dashboard_primary_action_fg", "value": "#0F172A" },
     { "name": "download_selected_bg", "value": "#16263A" },
     { "name": "download_selected_border", "value": "#42638F" },
-    { "name": "download_overlay", "value": "#00000066" },
+    { "name": "download_overlay", "value": "#88000000" },
     { "name": "download_sheet_handle", "value": "#35557D" },
-    { "name": "download_sheet_backdrop", "value": "#00000066" },
+    { "name": "download_sheet_backdrop", "value": "#88000000" },
     { "name": "download_sheet_surface", "value": "#18202A" },
     { "name": "download_warn_border", "value": "#6B3434" },
     { "name": "download_pause_bg", "value": "#3D2D1B" },
@@ -75,6 +75,13 @@
     { "name": "glass_bg_card", "value": "#14FFFFFF" },
     { "name": "glass_bg_chip", "value": "#1FFFFFFF" },
     { "name": "glass_bg_elevated", "value": "#29FFFFFF" },
-    { "name": "glass_border", "value": "#26FFFFFF" }
+    { "name": "glass_border", "value": "#26FFFFFF" },
+    { "name": "modal_surface_bg", "value": "#E0171D28" },
+    { "name": "modal_surface_top", "value": "#E61B2536" },
+    { "name": "modal_surface_bottom", "value": "#EB141922" },
+    { "name": "modal_surface_border", "value": "#26FFFFFF" },
+    { "name": "modal_shadow", "value": "#7A000000" },
+    { "name": "modal_handle", "value": "#5994A3B8" },
+    { "name": "modal_input_bg", "value": "#8C0F141D" }
   ]
 }

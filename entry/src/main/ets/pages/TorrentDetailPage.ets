@@ -16,6 +16,7 @@ import { TorrentPeersSync } from '../model/TorrentPeersSync';
 import { FormatUtils } from '../common/utils/FormatUtils';
 import { AppConstants } from '../common/constants/AppConstants';
 import { AppService } from './Index';
+import { FloatingBottomSheet, CenterAlertDialog } from '../components/ModalContainer';
 
 @Component
 export struct TorrentDetailPage {
@@ -1423,98 +1424,80 @@ export struct TorrentDetailPage {
 
   @Builder
   deleteConfirmDialog() {
-    Stack({ alignContent: Alignment.Center }) {
-      Row()
-        .width('100%')
-        .height('100%')
-        .backgroundColor($r('app.color.dashboard_overlay'))
-        .onClick(() => {
-          this.cancelDelete();
-        })
-
-      Column({ space: 14 }) {
-        Column({ space: 6 }) {
-          Text('删除任务')
-            .fontSize(18)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.text_primary'))
-          Text('请选择删除方式')
-            .fontSize(13)
-            .fontColor($r('app.color.text_secondary'))
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-
-        Column({ space: 8 }) {
-          Button('仅删除任务')
-            .width('100%')
-            .height(46)
-            .fontSize(14)
-            .fontColor($r('app.color.text_primary'))
-            .backgroundColor($r('app.color.dashboard_surface_soft'))
-            .border({
-              width: 1,
-              color: $r('app.color.dashboard_border')
-            })
-            .borderRadius(14)
-            .onClick(() => {
-              this.confirmDelete(false);
-            })
-
-          Button('删除任务和文件')
-            .width('100%')
-            .height(46)
-            .fontSize(14)
-            .fontColor($r('app.color.tab_active_fg'))
-            .backgroundColor($r('app.color.error_color'))
-            .borderRadius(14)
-            .onClick(() => {
-              this.confirmDelete(true);
-            })
-
-          Button('取消')
-            .width('100%')
-            .height(42)
-            .fontSize(14)
-            .fontColor($r('app.color.text_secondary'))
-            .backgroundColor($r('app.color.dashboard_surface_muted'))
-            .borderRadius(14)
-            .onClick(() => {
-              this.cancelDelete();
-            })
-        }
-        .width('100%')
+    CenterAlertDialog({
+      iconResource: $r('sys.symbol.trash'),
+      iconColor: $r('app.color.error_color'),
+      iconBgColor: $r('app.color.dashboard_surface_danger'),
+      onDismiss: () => {
+        this.cancelDelete();
       }
-      .width(290)
-      .padding(18)
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius(24)
+    }) {
+      Column({ space: 6 }) {
+        Text('删除任务')
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary'))
+        Text('请选择删除方式')
+          .fontSize(13)
+          .fontColor($r('app.color.text_secondary'))
+      }
+      .width('100%')
       .alignItems(HorizontalAlign.Center)
+
+      Column({ space: 8 }) {
+        Button('仅删除任务')
+          .width('100%')
+          .height(44)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+          .backgroundColor($r('app.color.modal_input_bg'))
+          .border({
+            width: 1,
+            color: $r('app.color.dashboard_border')
+          })
+          .borderRadius(999)
+          .onClick(() => {
+            this.confirmDelete(false);
+          })
+
+        Button('删除任务和文件')
+          .width('100%')
+          .height(44)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.tab_active_fg'))
+          .backgroundColor($r('app.color.error_color'))
+          .borderRadius(999)
+          .onClick(() => {
+            this.confirmDelete(true);
+          })
+
+        Button('取消')
+          .width('100%')
+          .height(42)
+          .fontSize(14)
+          .fontColor($r('app.color.text_secondary'))
+          .backgroundColor(Color.Transparent)
+          .borderRadius(999)
+          .onClick(() => {
+            this.cancelDelete();
+          })
+      }
+      .width('100%')
+      .margin({ top: 4 })
     }
-    .width('100%')
-    .height('100%')
   }
 
   @Builder
   filePrioritySheet() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Row()
-        .width('100%')
-        .height('100%')
-        .backgroundColor($r('app.color.dashboard_overlay'))
-        .onClick(() => {
-          this.pendingFilePriorityIndex = -1;
-        })
-
+    FloatingBottomSheet({
+      onDismiss: () => {
+        this.pendingFilePriorityIndex = -1;
+      }
+    }) {
       Column({ space: 12 }) {
-        Row()
-          .width(46)
-          .height(5)
-          .backgroundColor($r('app.color.download_sheet_handle'))
-          .borderRadius(999)
-          .alignSelf(ItemAlign.Center)
-
-        Column({ space: 6 }) {
+        Column({ space: 4 }) {
           Text('文件优先级')
             .fontSize(18)
             .fontWeight(FontWeight.Bold)
@@ -1528,31 +1511,30 @@ export struct TorrentDetailPage {
 
         Column({ space: 8 }) {
           Button('不下载')
-            .width('100%').height(46).fontSize(14)
+            .width('100%').height(46).fontSize(14).fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.text_primary'))
-            .backgroundColor($r('app.color.dashboard_surface_soft'))
+            .backgroundColor($r('app.color.modal_input_bg'))
             .border({ width: 1, color: $r('app.color.dashboard_border') })
             .borderRadius(14)
             .onClick(() => { this.handleSetFilePriority(this.pendingFilePriorityIndex, 0); })
           Button('正常优先级')
-            .width('100%').height(46).fontSize(14)
+            .width('100%').height(46).fontSize(14).fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.text_primary'))
-            .backgroundColor($r('app.color.dashboard_surface_soft'))
+            .backgroundColor($r('app.color.modal_input_bg'))
             .border({ width: 1, color: $r('app.color.dashboard_border') })
             .borderRadius(14)
             .onClick(() => { this.handleSetFilePriority(this.pendingFilePriorityIndex, 1); })
           Button('高优先级')
-            .width('100%').height(46).fontSize(14)
-            .fontColor($r('app.color.text_primary'))
-            .backgroundColor($r('app.color.dashboard_surface_soft'))
-            .border({ width: 1, color: $r('app.color.dashboard_border') })
+            .width('100%').height(46).fontSize(14).fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.accent_color'))
+            .backgroundColor($r('app.color.dashboard_surface_info'))
+            .border({ width: 1, color: $r('app.color.download_selected_border') })
             .borderRadius(14)
             .onClick(() => { this.handleSetFilePriority(this.pendingFilePriorityIndex, 6); })
           Button('最大优先级')
-            .width('100%').height(46).fontSize(14)
-            .fontColor($r('app.color.text_primary'))
-            .backgroundColor($r('app.color.dashboard_surface_soft'))
-            .border({ width: 1, color: $r('app.color.dashboard_border') })
+            .width('100%').height(46).fontSize(14).fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.tab_active_fg'))
+            .backgroundColor($r('app.color.accent_color'))
             .borderRadius(14)
             .onClick(() => { this.handleSetFilePriority(this.pendingFilePriorityIndex, 7); })
 
@@ -1561,8 +1543,8 @@ export struct TorrentDetailPage {
             .height(42)
             .fontSize(14)
             .fontColor($r('app.color.text_secondary'))
-            .backgroundColor($r('app.color.dashboard_surface_muted'))
-            .borderRadius(14)
+            .backgroundColor(Color.Transparent)
+            .borderRadius(999)
             .onClick(() => {
               this.pendingFilePriorityIndex = -1;
             })
@@ -1570,37 +1552,20 @@ export struct TorrentDetailPage {
         .width('100%')
       }
       .width('100%')
-      .padding({ left: 20, right: 20, top: 14, bottom: 40 })
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
-      .alignItems(HorizontalAlign.Center)
     }
-    .width('100%')
-    .height('100%')
   }
 
   @Builder
   speedLimitSheet() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Row()
-        .width('100%')
-        .height('100%')
-        .backgroundColor($r('app.color.dashboard_overlay'))
-        .onClick(() => {
-          if (!this.isSettingSpeedLimit) {
-            this.showSpeedLimitSheet = false;
-          }
-        })
-
+    FloatingBottomSheet({
+      onDismiss: () => {
+        if (!this.isSettingSpeedLimit) {
+          this.showSpeedLimitSheet = false;
+        }
+      }
+    }) {
       Column({ space: 14 }) {
-        Row()
-          .width(46)
-          .height(5)
-          .backgroundColor($r('app.color.download_sheet_handle'))
-          .borderRadius(999)
-          .alignSelf(ItemAlign.Center)
-
-        Column({ space: 6 }) {
+        Column({ space: 4 }) {
           Text('限速设置')
             .fontSize(18)
             .fontWeight(FontWeight.Bold)
@@ -1624,8 +1589,9 @@ export struct TorrentDetailPage {
               .placeholderColor($r('app.color.text_hint'))
               .fontColor($r('app.color.text_primary'))
               .caretColor($r('app.color.accent_color'))
-              .backgroundColor($r('app.color.dashboard_surface_soft'))
-              .borderRadius(12)
+              .backgroundColor($r('app.color.modal_input_bg'))
+              .border({ width: 1, color: $r('app.color.dashboard_border') })
+              .borderRadius(14)
               .onChange((v: string) => {
                 this.speedLimitDlInput = v;
               })
@@ -1642,8 +1608,9 @@ export struct TorrentDetailPage {
               .placeholderColor($r('app.color.text_hint'))
               .fontColor($r('app.color.text_primary'))
               .caretColor($r('app.color.accent_color'))
-              .backgroundColor($r('app.color.dashboard_surface_soft'))
-              .borderRadius(12)
+              .backgroundColor($r('app.color.modal_input_bg'))
+              .border({ width: 1, color: $r('app.color.dashboard_border') })
+              .borderRadius(14)
               .onChange((v: string) => {
                 this.speedLimitUlInput = v;
               })
@@ -1651,137 +1618,138 @@ export struct TorrentDetailPage {
         }
         .width('100%')
 
-        Column({ space: 8 }) {
-          Button(this.isSettingSpeedLimit ? '设置中...' : '确认设置')
-            .width('100%')
+        Row({ space: 10 }) {
+          Button('取消')
+            .layoutWeight(1)
             .height(46)
             .fontSize(14)
-            .fontColor($r('app.color.dashboard_primary_action_fg'))
-            .backgroundColor($r('app.color.dashboard_primary_action_bg'))
-            .borderRadius(14)
-            .enabled(!this.isSettingSpeedLimit)
-            .onClick(() => {
-              this.handleSetSpeedLimit();
-            })
-
-          Button('取消')
-            .width('100%')
-            .height(42)
-            .fontSize(14)
-            .fontColor($r('app.color.text_secondary'))
-            .backgroundColor($r('app.color.dashboard_surface_muted'))
-            .borderRadius(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary'))
+            .backgroundColor($r('app.color.modal_input_bg'))
+            .border({ width: 1, color: $r('app.color.dashboard_border') })
+            .borderRadius(999)
             .onClick(() => {
               if (!this.isSettingSpeedLimit) {
                 this.showSpeedLimitSheet = false;
               }
             })
+
+          Button(this.isSettingSpeedLimit ? '设置中...' : '确认设置')
+            .layoutWeight(1)
+            .height(46)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.tab_active_fg'))
+            .backgroundColor($r('app.color.accent_color'))
+            .borderRadius(999)
+            .enabled(!this.isSettingSpeedLimit)
+            .onClick(() => {
+              this.handleSetSpeedLimit();
+            })
         }
         .width('100%')
       }
       .width('100%')
-      .padding({ left: 20, right: 20, top: 14, bottom: 40 })
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
-      .alignItems(HorizontalAlign.Center)
     }
-    .width('100%')
-    .height('100%')
   }
 
   @Builder
   renameSheet() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Row().width('100%').height('100%').backgroundColor($r('app.color.dashboard_overlay'))
-        .onClick(() => { if (!this.isRenaming) { this.showRenameSheet = false; } })
+    FloatingBottomSheet({
+      onDismiss: () => {
+        if (!this.isRenaming) {
+          this.showRenameSheet = false;
+        }
+      }
+    }) {
       Column({ space: 14 }) {
         Text('重命名任务').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).width('100%')
         TextInput({ placeholder: '输入新任务名称', text: this.renameInput })
-          .height(46).fontColor($r('app.color.text_primary'))
-          .backgroundColor($r('app.color.dashboard_surface_soft')).borderRadius(12)
+          .height(46).fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_hint'))
+          .backgroundColor($r('app.color.modal_input_bg')).border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(14)
           .onChange((v: string) => { this.renameInput = v; })
         Button(this.isRenaming ? '保存中...' : '确认重命名')
-          .width('100%').height(46).fontSize(14).fontColor($r('app.color.dashboard_primary_action_fg'))
-          .backgroundColor($r('app.color.dashboard_primary_action_bg')).borderRadius(14).enabled(!this.isRenaming)
+          .width('100%').height(46).fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.tab_active_fg'))
+          .backgroundColor($r('app.color.accent_color')).borderRadius(999).enabled(!this.isRenaming)
           .onClick(() => { this.handleRename(); })
       }
-      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 40 })
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
+      .width('100%')
     }
-    .width('100%').height('100%')
   }
 
   @Builder
   locationSheet() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Row().width('100%').height('100%').backgroundColor($r('app.color.dashboard_overlay'))
-        .onClick(() => { if (!this.isMovingLocation) { this.showLocationSheet = false; } })
+    FloatingBottomSheet({
+      onDismiss: () => {
+        if (!this.isMovingLocation) {
+          this.showLocationSheet = false;
+        }
+      }
+    }) {
       Column({ space: 14 }) {
         Text('修改保存路径').fontSize(18).fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary')).width('100%')
         TextInput({ placeholder: '输入服务端新路径', text: this.locationInput })
-          .height(46).fontColor($r('app.color.text_primary'))
-          .backgroundColor($r('app.color.dashboard_surface_soft')).borderRadius(12)
+          .height(46).fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_hint'))
+          .backgroundColor($r('app.color.modal_input_bg')).border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(14)
           .onChange((v: string) => { this.locationInput = v; })
         Button(this.isMovingLocation ? '移动中...' : '确认修改')
-          .width('100%').height(46).fontSize(14).fontColor($r('app.color.dashboard_primary_action_fg'))
-          .backgroundColor($r('app.color.dashboard_primary_action_bg')).borderRadius(14).enabled(!this.isMovingLocation)
+          .width('100%').height(46).fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.tab_active_fg'))
+          .backgroundColor($r('app.color.accent_color')).borderRadius(999).enabled(!this.isMovingLocation)
           .onClick(() => { this.handleMoveLocation(); })
       }
-      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 40 })
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
+      .width('100%')
     }
-    .width('100%').height('100%')
   }
 
   @Builder
   addTrackerSheet() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Row().width('100%').height('100%').backgroundColor($r('app.color.dashboard_overlay'))
-        .onClick(() => { if (!this.isSavingTracker) { this.showAddTrackerSheet = false; } })
+    FloatingBottomSheet({
+      onDismiss: () => {
+        if (!this.isSavingTracker) {
+          this.showAddTrackerSheet = false;
+        }
+      }
+    }) {
       Column({ space: 14 }) {
         Text('添加 Tracker（每行一个 URL）').fontSize(17).fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary')).width('100%')
         TextArea({ placeholder: 'http://tracker.example.com:6969/announce', text: this.newTrackerUrlsInput })
-          .height(96).fontColor($r('app.color.text_primary'))
-          .backgroundColor($r('app.color.dashboard_surface_soft')).borderRadius(12)
+          .height(96).fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_hint'))
+          .backgroundColor($r('app.color.modal_input_bg')).border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(14)
           .onChange((v: string) => { this.newTrackerUrlsInput = v; })
         Button(this.isSavingTracker ? '添加中...' : '确认添加')
-          .width('100%').height(46).fontSize(14).fontColor($r('app.color.dashboard_primary_action_fg'))
-          .backgroundColor($r('app.color.dashboard_primary_action_bg')).borderRadius(14).enabled(!this.isSavingTracker)
+          .width('100%').height(46).fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.tab_active_fg'))
+          .backgroundColor($r('app.color.accent_color')).borderRadius(999).enabled(!this.isSavingTracker)
           .onClick(() => { this.handleAddTrackers(); })
       }
-      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 40 })
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
+      .width('100%')
     }
-    .width('100%').height('100%')
   }
 
   @Builder
   editTrackerSheet() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Row().width('100%').height('100%').backgroundColor($r('app.color.dashboard_overlay'))
-        .onClick(() => { if (!this.isSavingTracker) { this.editingTrackerOrigUrl = ''; } })
+    FloatingBottomSheet({
+      onDismiss: () => {
+        if (!this.isSavingTracker) {
+          this.editingTrackerOrigUrl = '';
+        }
+      }
+    }) {
       Column({ space: 14 }) {
         Text('编辑 Tracker URL').fontSize(17).fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary')).width('100%')
         TextInput({ placeholder: '输入新 Tracker 地址', text: this.editingTrackerNewUrl })
-          .height(46).fontColor($r('app.color.text_primary'))
-          .backgroundColor($r('app.color.dashboard_surface_soft')).borderRadius(12)
+          .height(46).fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_hint'))
+          .backgroundColor($r('app.color.modal_input_bg')).border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(14)
           .onChange((v: string) => { this.editingTrackerNewUrl = v; })
         Button(this.isSavingTracker ? '保存中...' : '确认保存')
-          .width('100%').height(46).fontSize(14).fontColor($r('app.color.dashboard_primary_action_fg'))
-          .backgroundColor($r('app.color.dashboard_primary_action_bg')).borderRadius(14).enabled(!this.isSavingTracker)
+          .width('100%').height(46).fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.tab_active_fg'))
+          .backgroundColor($r('app.color.accent_color')).borderRadius(999).enabled(!this.isSavingTracker)
           .onClick(() => { this.handleEditTracker(); })
       }
-      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 40 })
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
+      .width('100%')
     }
-    .width('100%').height('100%')
   }
 
   private openShareLimitSheet(): void {
@@ -1814,25 +1782,25 @@ export struct TorrentDetailPage {
 
   @Builder
   shareLimitSheet() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Row()
-        .width('100%').height('100%')
-        .backgroundColor($r('app.color.dashboard_overlay'))
-        .onClick(() => {
-          if (!this.isSavingShareLimit) {
-            this.showShareLimitSheet = false;
-          }
-        })
-
+    FloatingBottomSheet({
+      onDismiss: () => {
+        if (!this.isSavingShareLimit) {
+          this.showShareLimitSheet = false;
+        }
+      }
+    }) {
       Column({ space: 14 }) {
         Row() {
           Text('做种规则').fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
           Blank()
-          Text('关闭').fontSize(13).fontColor($r('app.color.text_secondary')).onClick(() => {
-            if (!this.isSavingShareLimit) {
-              this.showShareLimitSheet = false;
-            }
-          })
+          Text('关闭').fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_secondary'))
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .backgroundColor($r('app.color.modal_input_bg')).borderRadius(999)
+            .onClick(() => {
+              if (!this.isSavingShareLimit) {
+                this.showShareLimitSheet = false;
+              }
+            })
         }.width('100%')
 
         Row({ space: 8 }) {
@@ -1863,7 +1831,8 @@ export struct TorrentDetailPage {
           TextInput({ placeholder: '-2', text: this.shareRatioInput })
             .type(InputType.NUMBER_DECIMAL)
             .height(44).borderRadius(12)
-            .backgroundColor($r('app.color.login_input_background'))
+            .backgroundColor($r('app.color.modal_input_bg'))
+            .border({ width: 1, color: $r('app.color.dashboard_border') })
             .fontColor($r('app.color.text_primary'))
             .onChange((val: string) => { this.shareRatioInput = val; })
         }
@@ -1873,21 +1842,19 @@ export struct TorrentDetailPage {
           TextInput({ placeholder: '-2', text: this.shareTimeInput })
             .type(InputType.Number)
             .height(44).borderRadius(12)
-            .backgroundColor($r('app.color.login_input_background'))
+            .backgroundColor($r('app.color.modal_input_bg'))
+            .border({ width: 1, color: $r('app.color.dashboard_border') })
             .fontColor($r('app.color.text_primary'))
             .onChange((val: string) => { this.shareTimeInput = val; })
         }
 
         Button(this.isSavingShareLimit ? '保存中...' : '保存做种规则')
-          .width('100%').height(46).fontSize(14).fontColor($r('app.color.dashboard_primary_action_fg'))
-          .backgroundColor($r('app.color.dashboard_primary_action_bg')).borderRadius(14).enabled(!this.isSavingShareLimit)
+          .width('100%').height(46).fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.tab_active_fg'))
+          .backgroundColor($r('app.color.accent_color')).borderRadius(999).enabled(!this.isSavingShareLimit)
           .onClick(() => { this.handleSaveShareLimits(); })
       }
-      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 40 })
-      .backgroundColor($r('app.color.card_background'))
-      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
+      .width('100%')
     }
-    .width('100%').height('100%')
   }
 
   @Builder

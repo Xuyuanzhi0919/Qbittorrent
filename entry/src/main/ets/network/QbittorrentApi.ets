@@ -12,6 +12,7 @@ import { SyncMainData } from '../model/SyncMainData';
 import { RssFeed } from '../model/RssFeed';
 import { RssRule } from '../model/RssRule';
 import { SearchPlugin, SearchResultItem, SearchResultsPage } from '../model/SearchResult';
+import { ServerPreferences } from '../model/ServerPreferences';
 import { Logger } from '../common/utils/Logger';
 
 export class QbittorrentApi {
@@ -729,6 +730,28 @@ export class QbittorrentApi {
     return await this.client.post(QbiApiPaths.SEARCH_DELETE, params);
   }
 
+  async installSearchPlugins(sources: string[]): Promise<ApiResult<string>> {
+    const params: Record<string, string> = { 'sources': sources.join('|') };
+    return await this.client.post(QbiApiPaths.SEARCH_INSTALL_PLUGIN, params);
+  }
+
+  async uninstallSearchPlugins(names: string[]): Promise<ApiResult<string>> {
+    const params: Record<string, string> = { 'names': names.join('|') };
+    return await this.client.post(QbiApiPaths.SEARCH_UNINSTALL_PLUGIN, params);
+  }
+
+  async enableSearchPlugins(names: string[], enable: boolean): Promise<ApiResult<string>> {
+    const params: Record<string, string> = {
+      'names': names.join('|'),
+      'enable': enable ? 'true' : 'false'
+    };
+    return await this.client.post(QbiApiPaths.SEARCH_ENABLE_PLUGIN, params);
+  }
+
+  async updateSearchPlugins(): Promise<ApiResult<string>> {
+    return await this.client.post(QbiApiPaths.SEARCH_UPDATE_PLUGINS, {});
+  }
+
   async getRssRules(): Promise<ApiResult<RssRule[]>> {
     const result: ApiResult<string> = await this.client.get(QbiApiPaths.RSS_RULES);
     if (!result.success) {
@@ -808,6 +831,31 @@ export class QbittorrentApi {
       }
     }
     return filter;
+  }
+
+  async getAppPreferences(): Promise<ApiResult<ServerPreferences>> {
+    const result: ApiResult<string> = await this.client.get(QbiApiPaths.APP_PREFERENCES);
+    if (!result.success) {
+      return ApiResult.fail<ServerPreferences>(result.error, result.statusCode);
+    }
+    try {
+      const parsed: Record<string, Object> = JSON.parse(result.data as string) as Record<string, Object>;
+      return ApiResult.ok<ServerPreferences>(ServerPreferences.fromJson(parsed));
+    } catch (err) {
+      Logger.error('Preferences parse error: ' + JSON.stringify(err));
+      return ApiResult.fail<ServerPreferences>('解析服务端配置失败');
+    }
+  }
+
+  async setAppPreferences(patch: Record<string, Object>): Promise<ApiResult<string>> {
+    const params: Record<string, string> = {
+      'json': JSON.stringify(patch)
+    };
+    const result: ApiResult<string> = await this.client.post(QbiApiPaths.APP_SET_PREFERENCES, params);
+    if (result.success) {
+      return ApiResult.ok<string>('服务端配置已更新');
+    }
+    return result;
   }
 
   private async getPausePath(): Promise<string> {

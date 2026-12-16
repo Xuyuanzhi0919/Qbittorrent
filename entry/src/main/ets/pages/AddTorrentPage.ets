@@ -11,6 +11,7 @@ import { DownloadTemplate } from '../model/DownloadTemplate';
 import { PreferencesStore } from '../store/PreferencesStore';
 import { AppConstants } from '../common/constants/AppConstants';
 import { AppService } from './Index';
+import { FloatingBottomSheet } from '../components/ModalContainer';
 
 @Component
 export struct AddTorrentPage {
@@ -1153,36 +1154,41 @@ export struct AddTorrentPage {
 
   @Builder
   private saveTemplateSheet() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Row().width('100%').height('100%').backgroundColor($r('app.color.dashboard_overlay'))
-        .onClick(() => { this.showSaveTemplateSheet = false; })
+    FloatingBottomSheet({
+      onDismiss: () => {
+        this.showSaveTemplateSheet = false;
+      }
+    }) {
       Column({ space: 12 }) {
         Text('保存当前配置为模板').fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).width('100%')
         Text('将保存当前填写的路径、分类、标签、限速、做种规则与暂停开关')
           .fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
         TextInput({ placeholder: '模板名称（如：4K 电影 / PT 保种）', text: this.templateNameInput })
-          .height(44).backgroundColor($r('app.color.dashboard_surface_soft')).borderRadius(12)
+          .height(46).fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_hint'))
+          .backgroundColor($r('app.color.modal_input_bg')).border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(14)
           .onChange((v: string) => { this.templateNameInput = v; })
         Button('保存模板')
-          .width('100%').height(46).fontColor(Color.White).backgroundColor($r('app.color.accent_color')).borderRadius(14)
+          .width('100%').height(46).fontColor($r('app.color.tab_active_fg')).backgroundColor($r('app.color.accent_color')).borderRadius(999)
           .onClick(() => { this.handleSaveCurrentAsTemplate(); })
       }
-      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 38 }).backgroundColor($r('app.color.card_background'))
-      .borderRadius({ topLeft: 24, topRight: 24 })
+      .width('100%')
     }
-    .width('100%').height('100%')
   }
 
   @Builder
   private manageTemplatesSheet() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Row().width('100%').height('100%').backgroundColor($r('app.color.dashboard_overlay'))
-        .onClick(() => { this.showManageTemplatesSheet = false; })
+    FloatingBottomSheet({
+      onDismiss: () => {
+        this.showManageTemplatesSheet = false;
+      }
+    }) {
       Column({ space: 12 }) {
         Row() {
           Text('管理下载模板').fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
           Blank()
-          Text('完成').fontSize(13).fontColor($r('app.color.accent_color'))
+          Text('完成').fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
             .onClick(() => { this.showManageTemplatesSheet = false; })
         }.width('100%')
 
@@ -1200,12 +1206,11 @@ export struct AddTorrentPage {
               .backgroundColor($r('app.color.dashboard_surface_danger')).borderRadius(999)
               .onClick(() => { this.handleDeleteTemplate(tpl.id); })
           }
-          .width('100%').padding(12).backgroundColor($r('app.color.dashboard_surface_soft')).borderRadius(12)
+          .width('100%').padding(12).backgroundColor($r('app.color.modal_input_bg'))
+          .border({ width: 1, color: $r('app.color.dashboard_border_soft') }).borderRadius(16)
         }, (tpl: DownloadTemplate) => tpl.id)
       }
-      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 38 }).backgroundColor($r('app.color.card_background'))
-      .borderRadius({ topLeft: 24, topRight: 24 })
+      .width('100%')
     }
-    .width('100%').height('100%')
   }
 }
