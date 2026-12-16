@@ -2,12 +2,12 @@ import { curves } from '@kit.ArkUI';
 import { autoFillManager } from '@kit.AbilityKit';
 import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
-import { vibrator } from '@kit.SensorServiceKit';
 import { ConnectionManager } from '../service/ConnectionManager';
 import { ServerConfig } from '../model/ServerConfig';
 import { AppService } from './Index';
 import { Logger } from '../common/utils/Logger';
 import { PreferencesStore } from '../store/PreferencesStore';
+import { TpHaptics } from '../ui';
 
 type AuthMode = 'credentials' | 'apikey';
 
@@ -97,23 +97,8 @@ export struct ServerConfigPage {
   }
 
   // HarmonyOS SensorServiceKit preset haptic feedback
-  private triggerHaptic(effectId: string = 'haptic.effect.soft'): void {
-    try {
-      vibrator.startVibration(
-        {
-          type: 'preset',
-          effectId: effectId,
-          count: 1
-        },
-        {
-          usage: 'touch'
-        }
-      ).catch((_err: BusinessError) => {
-        // Ignore on devices/emulators without preset haptic motor
-      });
-    } catch (_err) {
-      // Ignore unsupported hardware
-    }
+  private triggerHaptic(_effectId: string = 'haptic.effect.soft'): void {
+    TpHaptics.light();
   }
 
   private showHint(message: string): void {

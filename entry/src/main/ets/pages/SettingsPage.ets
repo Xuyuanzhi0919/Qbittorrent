@@ -1,16 +1,28 @@
 import { curves } from '@kit.ArkUI';
-import { ConfigurationConstant } from '@kit.AbilityKit';
+import { common, ConfigurationConstant, Want } from '@kit.AbilityKit';
 import { hdsEffect } from '@kit.UIDesignKit';
-import { vibrator } from '@kit.SensorServiceKit';
-import { BusinessError } from '@kit.BasicServicesKit';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { ConnectionManager } from '../service/ConnectionManager';
 import { QbittorrentService } from '../service/QbittorrentService';
 import { ServerConfig } from '../model/ServerConfig';
 import { ServerPreferences } from '../model/ServerPreferences';
+import { ServerStatusSnapshot } from '../model/ServerStatusSnapshot';
+import { DownloadHistoryRecord } from '../model/DownloadHistoryRecord';
+import { AppLockService } from '../service/AppLockService';
 import { PreferencesStore } from '../store/PreferencesStore';
 import { AppConstants } from '../common/constants/AppConstants';
 import { AppService } from './Index';
-import { FloatingBottomSheet, CenterAlertDialog } from '../components/ModalContainer';
+import {
+  FloatingBottomSheet,
+  CenterAlertDialog,
+  TpAuroraBackdrop,
+  TpSegmentedControl,
+  TpToastBanner,
+  TpSheetHeader,
+  TpDialogActions,
+  TpFormField,
+  TpHaptics
+} from '../ui';
 
 @Component
 export struct SettingsPage {
@@ -29,6 +41,20 @@ export struct SettingsPage {
   @State @Watch('onAnySheetChanged') showDisconnectConfirm: boolean = false;
   @State @Watch('onAnySheetChanged') showServerListSheet: boolean = false;
   @State @Watch('onAnySheetChanged') showServerPrefsSheet: boolean = false;
+  @State @Watch('onAnySheetChanged') showFeedbackSheet: boolean = false;
+  @State @Watch('onAnySheetChanged') showHistorySheet: boolean = false;
+  @State feedbackTypeIndex: number = 0; // 0 = Bug 反馈, 1 = 新功能建议, 2 = 体验优化
+  @State feedbackTitleInput: string = '';
+  @State feedbackBodyInput: string = '';
+  @State feedbackAttachEnv: boolean = true;
+  @State feedbackIconTick: number = 0;
+  @State historyIconTick: number = 0;
+  @State downloadHistory: DownloadHistoryRecord[] = [];
+  @State historyFilterSource: string = 'all'; // 'all' | 'rss' | 'search'
+  @State serverSnapshots: Record<string, ServerStatusSnapshot> = {};
+  @State isProbingServers: boolean = false;
+  @StorageLink('appLockEnabled') appLockEnabled: boolean = false;
+  @State isTogglingAppLock: boolean = false;
   @State serverPrefsSummary: string = '定时限速排期 · 默认保存路径';
   @State isLoadingServerPrefs: boolean = false;
   @State isSavingServerPrefs: boolean = false;
@@ -43,8 +69,6 @@ export struct SettingsPage {
   @State prefsIconTick: number = 0;
   @State savedServers: ServerConfig[] = [];
   @State isSwitchingServer: boolean = false;
-  @State pollingBarWidth: number = 0;
-  @State themeBarWidth: number = 0;
   @State themeModeIndex: number = 0; // 0 = 跟随系统, 1 = 浅色, 2 = 深色
   @State pingMs: number = -1;
   @State isPinging: boolean = false;
@@ -59,7 +83,8 @@ export struct SettingsPage {
   @State card3OffsetY: number = 26;
   private actionMessageTimer: number = -1;
   private entranceTimers: number[] = [];
-  private readonly pollingOptions: number[] = [1000, 2000, 5000, 10000];
+  private readonly pollingOptions: number[] = [0, 3000, 5000, 10000];
+  private readonly pollingLabels: string[] = ['智能', '3s', '5s', '10s'];
   private readonly themeLabels: string[] = ['跟随系统', '浅色', '深色'];
 
   async aboutToAppear(): Promise<void> {
@@ -68,6 +93,8 @@ export struct SettingsPage {
     const store: PreferencesStore = PreferencesStore.getInstance();
     this.pollingInterval = await store.loadPollingInterval();
     AppStorage.setOrCreate('pollingInterval', this.pollingInterval);
+    this.appLockEnabled = await store.loadAppLockEnabled();
+    this.downloadHistory = await store.loadDownloadHistory();
     this.savedServers = await this.connectionManager.refreshSavedServers();
     await this.loadServerVersions();
   }
@@ -134,16 +161,7 @@ export struct SettingsPage {
   }
 
   private triggerHaptic(): void {
-    try {
-      vibrator.startVibration(
-        { type: 'preset', effectId: 'haptic.effect.soft', count: 1 },
-        { usage: 'touch' }
-      ).catch((_err: BusinessError) => {
-        // Ignore on unsupported devices
-      });
-    } catch (_err) {
-      // Ignore
-    }
+    TpHaptics.light();
   }
 
   private getSelectedPollingIndex(): number {
@@ -279,7 +297,164 @@ export struct SettingsPage {
   }
 
   private onAnySheetChanged(): void {
-    AppStorage.setOrCreate('showRootTabBar', !this.showDisconnectConfirm && !this.showServerListSheet && !this.showServerPrefsSheet);
+    AppStorage.setOrCreate('showRootTabBar',
+      !this.showDisconnectConfirm && !this.showServerListSheet && !this.showServerPrefsSheet &&
+      !this.showFeedbackSheet && !this.showHistorySheet);
+  }
+
+  private async handleToggleAppLock(targetEnabled: boolean): Promise<void> {
+    if (this.isTogglingAppLock) {
+      return;
+    }
+    this.triggerHaptic();
+    if (targetEnabled && !AppLockService.isDeviceAuthAvailable()) {
+      this.showActionMessage('当前设备未设置指纹、人脸或锁屏密码');
+      return;
+    }
+    this.isTogglingAppLock = true;
+    const passed: boolean = await AppLockService.authenticate(
+      targetEnabled ? '验证身份以开启应用锁' : '验证身份以关闭应用锁'
+    );
+    this.isTogglingAppLock = false;
+    if (passed) {
+      this.appLockEnabled = targetEnabled;
+      await PreferencesStore.getInstance().saveAppLockEnabled(targetEnabled);
+      this.showActionMessage(targetEnabled ? '已开启生物识别应用锁（切后台 30 秒后加锁）' : '已关闭生物识别应用锁');
+    } else {
+      this.showActionMessage('身份验证未通过，设置未更改');
+    }
+  }
+
+  private async handleProbeAllServers(): Promise<void> {
+    if (this.isProbingServers) {
+      return;
+    }
+    this.triggerHaptic();
+    this.isProbingServers = true;
+    const snaps: ServerStatusSnapshot[] = await this.connectionManager.probeAllSavedServers();
+    const map: Record<string, ServerStatusSnapshot> = {};
+    for (const s of snaps) {
+      map[s.serverId] = s;
+    }
+    this.serverSnapshots = map;
+    this.isProbingServers = false;
+  }
+
+  private async openHistorySheet(): Promise<void> {
+    this.downloadHistory = await PreferencesStore.getInstance().loadDownloadHistory();
+    this.showHistorySheet = true;
+  }
+
+  private getFilteredHistory(): DownloadHistoryRecord[] {
+    if (this.historyFilterSource === 'all') {
+      return this.downloadHistory;
+    }
+    return this.downloadHistory.filter((r: DownloadHistoryRecord) => r.source === this.historyFilterSource);
+  }
+
+  private async handleRemoveHistoryItem(record: DownloadHistoryRecord): Promise<void> {
+    this.triggerHaptic();
+    await PreferencesStore.getInstance().removeDownloadHistory(record);
+    this.downloadHistory = await PreferencesStore.getInstance().loadDownloadHistory();
+    this.showActionMessage('已移除记录，可在原列表重新推送');
+  }
+
+  private async handleClearAllHistory(): Promise<void> {
+    this.triggerHaptic();
+    await PreferencesStore.getInstance().clearDownloadHistory();
+    this.downloadHistory = [];
+    this.showActionMessage('已清空推送历史记录');
+  }
+
+  private getFeedbackTypeLabel(index: number): string {
+    if (index === 1) {
+      return '新功能建议';
+    }
+    if (index === 2) {
+      return '体验优化';
+    }
+    return 'Bug 反馈';
+  }
+
+  private buildFeedbackSubject(): string {
+    const typeLabel: string = this.getFeedbackTypeLabel(this.feedbackTypeIndex);
+    const title: string = this.feedbackTitleInput.trim();
+    return title.length > 0
+      ? `[TorrentPilot v${AppConstants.APP_VERSION}][${typeLabel}] ${title}`
+      : `[TorrentPilot v${AppConstants.APP_VERSION}][${typeLabel}] 用户反馈`;
+  }
+
+  private buildFeedbackBody(): string {
+    const lines: string[] = [];
+    const desc: string = this.feedbackBodyInput.trim();
+    if (desc.length > 0) {
+      lines.push(desc);
+    } else {
+      lines.push('请在此补充问题描述或新功能建议：');
+    }
+    if (this.feedbackAttachEnv) {
+      lines.push('');
+      lines.push('--- 诊断环境（已脱敏，不含地址与密码） ---');
+      lines.push(`应用版本：TorrentPilot v${AppConstants.APP_VERSION}`);
+      lines.push(`qBittorrent 版本：${this.serverVersion || '未连接'}`);
+      lines.push(`WebUI API 版本：${this.webApiVersion || '未连接'}`);
+      lines.push(`刷新间隔：${Math.floor(this.pollingInterval / 1000)}s`);
+    }
+    return lines.join('\n');
+  }
+
+  private async copyFeedbackToClipboard(fallbackTip: boolean = false): Promise<void> {
+    this.triggerHaptic();
+    const fullText: string = `收件邮箱：${AppConstants.FEEDBACK_EMAIL}\n主题：${this.buildFeedbackSubject()}\n\n${this.buildFeedbackBody()}`;
+    try {
+      const pasteData: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, fullText);
+      const sysPasteboard: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
+      await sysPasteboard.setData(pasteData);
+      this.showActionMessage(fallbackTip
+        ? `未检测到邮件应用，已复制内容与邮箱 (${AppConstants.FEEDBACK_EMAIL})`
+        : '已复制反馈内容与开发者邮箱');
+    } catch (_err) {
+      this.showActionMessage(`请发送邮件至 ${AppConstants.FEEDBACK_EMAIL}`);
+    }
+  }
+
+  private async handleSendFeedbackEmail(): Promise<void> {
+    if (this.feedbackTitleInput.trim().length === 0 && this.feedbackBodyInput.trim().length === 0) {
+      this.showActionMessage('请先填写标题或具体反馈内容');
+      return;
+    }
+    this.triggerHaptic();
+    const subject: string = encodeURIComponent(this.buildFeedbackSubject());
+    const body: string = encodeURIComponent(this.buildFeedbackBody());
+    const mailtoUri: string = `mailto:${AppConstants.FEEDBACK_EMAIL}?subject=${subject}&body=${body}`;
+    try {
+      const hostCtx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const want: Want = {
+        action: 'ohos.want.action.sendToData',
+        uri: mailtoUri
+      };
+      await hostCtx.startAbility(want);
+      this.showFeedbackSheet = false;
+      this.feedbackTitleInput = '';
+      this.feedbackBodyInput = '';
+      this.showActionMessage('已拉起邮件客户端，感谢你的反馈');
+    } catch (_err) {
+      // Fallback: try viewData with mailto URI, then clipboard
+      try {
+        const hostCtx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+        const fallbackWant: Want = {
+          action: 'ohos.want.action.viewData',
+          uri: mailtoUri
+        };
+        await hostCtx.startAbility(fallbackWant);
+        this.showFeedbackSheet = false;
+        this.feedbackTitleInput = '';
+        this.feedbackBodyInput = '';
+        this.showActionMessage('已拉起邮件客户端，感谢你的反馈');
+      } catch (_err2) {
+        await this.copyFeedbackToClipboard(true);
+      }
+    }
   }
 
   private async handleSwitchServer(serverId: string): Promise<void> {
@@ -329,7 +504,9 @@ export struct SettingsPage {
     AppStorage.setOrCreate('pollingInterval', interval);
     const store: PreferencesStore = PreferencesStore.getInstance();
     await store.savePollingInterval(interval);
-    this.showActionMessage(`已切换为 ${Math.floor(interval / 1000)} 秒刷新`);
+    this.showActionMessage(interval === AppConstants.POLLING_INTERVAL_SMART
+      ? '已切换为智能刷新（下载 2s / 空闲 6s）'
+      : `已切换为 ${Math.floor(interval / 1000)} 秒刷新`);
   }
 
   private openServerConfig(): void {
@@ -337,6 +514,9 @@ export struct SettingsPage {
   }
 
   private getPollingLabel(): string {
+    if (this.pollingInterval === AppConstants.POLLING_INTERVAL_SMART) {
+      return '下载 2s · 空闲 6s';
+    }
     return `${Math.floor(this.pollingInterval / 1000)} 秒`;
   }
 
@@ -373,45 +553,9 @@ export struct SettingsPage {
     return this.isConnected ? '已连接' : '未连接';
   }
 
-  @Builder
-  private ambientPageBackground() {
-    Stack() {
-      Column()
-        .width('100%')
-        .height('100%')
-        .linearGradient({
-          angle: 165,
-          colors: [
-            [$r('app.color.page_gradient_top'), 0],
-            [$r('app.color.page_gradient_mid'), 0.24],
-            [$r('app.color.page_background'), 0.65]
-          ]
-        })
-
-      Row()
-        .width(240)
-        .height(240)
-        .borderRadius(120)
-        .backgroundColor($r('app.color.login_decor_primary'))
-        .opacity(this.ambientBreath ? 0.50 : 0.26)
-        .scale({ x: this.ambientBreath ? 1.10 : 0.94, y: this.ambientBreath ? 1.10 : 0.94 })
-        .blur(74)
-        .position({ x: '50%', y: -65 })
-        .animation({
-          duration: 4400,
-          curve: Curve.EaseInOut,
-          iterations: -1,
-          playMode: PlayMode.Alternate
-        })
-    }
-    .width('100%')
-    .height('100%')
-    .hitTestBehavior(HitTestMode.None)
-  }
-
   build() {
     Stack({ alignContent: Alignment.Top }) {
-      this.ambientPageBackground()
+      TpAuroraBackdrop()
 
       Scroll() {
         Column({ space: 14 }) {
@@ -433,13 +577,18 @@ export struct SettingsPage {
       .width('100%')
       .height('100%')
       .backgroundColor(Color.Transparent)
-      .blur(this.showDisconnectConfirm || this.showServerListSheet || this.showServerPrefsSheet ? 16 : 0)
+      .blur(this.showDisconnectConfirm || this.showServerListSheet || this.showServerPrefsSheet ||
+        this.showFeedbackSheet || this.showHistorySheet ? 16 : 0)
       .animation({ duration: 220, curve: Curve.EaseOut })
 
-      // Subtle non-intrusive floating toast capsule (never pushes layout)
-      if (this.actionMessage.length > 0) {
-        this.subtleToast()
+      Column() {
+        TpToastBanner({ message: this.actionMessage, bottomOffset: this.rootTabBarReserveHeight + 16 })
       }
+      .width('100%')
+      .height('100%')
+      .justifyContent(FlexAlign.End)
+      .alignItems(HorizontalAlign.Center)
+      .hitTestBehavior(HitTestMode.None)
 
       if (this.showDisconnectConfirm) {
         this.disconnectConfirmDialog()
@@ -450,40 +599,16 @@ export struct SettingsPage {
       if (this.showServerPrefsSheet) {
         this.serverPrefsSheet()
       }
+      if (this.showFeedbackSheet) {
+        this.feedbackSheet()
+      }
+      if (this.showHistorySheet) {
+        this.historySheet()
+      }
     }
     .width('100%')
     .height('100%')
     .backgroundColor($r('app.color.page_background'))
-  }
-
-  @Builder
-  subtleToast() {
-    Row({ space: 6 }) {
-      Row()
-        .width(6).height(6).borderRadius(3)
-        .backgroundColor($r('app.color.accent_color'))
-      Text(this.actionMessage)
-        .fontSize(11)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.text_secondary'))
-    }
-    .padding({ left: 12, right: 14, top: 7, bottom: 7 })
-    .margin({ top: this.topAvoidHeight + 8 })
-    .borderRadius(999)
-    .backgroundBlurStyle(BlurStyle.COMPONENT_ULTRA_THIN, {
-      colorMode: ThemeColorMode.SYSTEM,
-      adaptiveColor: AdaptiveColor.DEFAULT,
-      scale: 1.0
-    })
-    .border({ width: 1, color: $r('app.color.glass_border') })
-    .shadow({ radius: 14, color: '#140F1729', offsetY: 4 })
-    .transition(
-      TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut })
-        .combine(TransitionEffect.translate({ y: -10 }))
-    )
-    .onClick(() => {
-      this.actionMessage = '';
-    })
   }
 
   @Builder
@@ -632,6 +757,24 @@ export struct SettingsPage {
         this.prefsIconTick += 1;
         this.openServerPrefsSheet();
       })
+
+      Divider()
+        .color($r('app.color.dashboard_border_soft'))
+        .margin({ left: 58 })
+
+      this.settingsRow('推送与下载历史', `已记录 ${this.downloadHistory.length} 条 · 移除后可重新推送`, $r('sys.symbol.clock'), this.historyIconTick, () => {
+        this.historyIconTick += 1;
+        this.openHistorySheet();
+      })
+
+      Divider()
+        .color($r('app.color.dashboard_border_soft'))
+        .margin({ left: 58 })
+
+      this.settingsRow('问题反馈与新功能建议', '邮件直达开发者 · 自动附带版本诊断', $r('sys.symbol.envelope'), this.feedbackIconTick, () => {
+        this.feedbackIconTick += 1;
+        this.showFeedbackSheet = true;
+      })
     }
     .width('100%')
     .backgroundColor($r('app.color.card_background'))
@@ -658,31 +801,14 @@ export struct SettingsPage {
           Text(this.themeLabels[this.themeModeIndex]).fontSize(11).fontColor($r('app.color.text_hint'))
         }.width('100%')
 
-        Stack({ alignContent: Alignment.Start }) {
-          if (this.themeBarWidth > 0) {
-            Row()
-              .width((this.themeBarWidth - 8) / 3)
-              .height(30)
-              .borderRadius(99)
-              .linearGradient({ angle: 110, colors: [['#0A59F7', 0], ['#2563EB', 1]] })
-              .shadow({ radius: 8, color: '#2B0A59F7', offsetY: 2 })
-              .translate({ x: this.themeModeIndex * ((this.themeBarWidth - 8) / 3) })
-              .animation({ curve: curves.springMotion(0.32, 0.78) })
+        TpSegmentedControl({
+          items: this.themeLabels,
+          selectedIndex: this.themeModeIndex,
+          controlHeight: 38,
+          fontSize: 12,
+          onSelect: (idx: number) => {
+            this.applyThemeMode(idx);
           }
-          Row() {
-            ForEach(this.themeLabels, (label: string, idx: number) => {
-              Text(label).fontSize(12).fontWeight(FontWeight.Medium)
-                .fontColor(this.themeModeIndex === idx ? Color.White : $r('app.color.text_secondary'))
-                .height(30).layoutWeight(1).textAlign(TextAlign.Center).borderRadius(99)
-                .animation({ duration: 200, curve: Curve.FastOutSlowIn })
-                .onClick(() => { this.applyThemeMode(idx); })
-            }, (label: string) => label)
-          }.width('100%')
-        }
-        .width('100%').height(38).padding(4).borderRadius(99)
-        .backgroundColor($r('app.color.dashboard_surface_muted'))
-        .onAreaChange((_old: Area, area: Area) => {
-          this.themeBarWidth = area.width as number;
         })
       }
 
@@ -696,36 +822,41 @@ export struct SettingsPage {
           Text(this.getPollingLabel()).fontSize(11).fontColor($r('app.color.text_hint'))
         }.width('100%')
 
-        Stack({ alignContent: Alignment.Start }) {
-          if (this.pollingBarWidth > 0) {
-            Row()
-              .width((this.pollingBarWidth - 8) / 4)
-              .height(30)
-              .borderRadius(99)
-              .linearGradient({ angle: 110, colors: [['#0A59F7', 0], ['#2563EB', 1]] })
-              .shadow({ radius: 8, color: '#2B0A59F7', offsetY: 2 })
-              .translate({ x: this.getSelectedPollingIndex() * ((this.pollingBarWidth - 8) / 4) })
-              .animation({ curve: curves.springMotion(0.32, 0.78) })
+        TpSegmentedControl({
+          items: this.pollingLabels,
+          selectedIndex: this.getSelectedPollingIndex(),
+          controlHeight: 38,
+          fontSize: 12,
+          onSelect: (idx: number) => {
+            if (idx >= 0 && idx < this.pollingOptions.length) {
+              this.savePollingInterval(this.pollingOptions[idx]);
+            }
           }
-          Row() {
-            ForEach(this.pollingOptions, (ms: number) => {
-              Text(`${Math.floor(ms / 1000)}s`).fontSize(12).fontWeight(FontWeight.Medium)
-                .fontColor(this.pollingInterval === ms ? Color.White : $r('app.color.text_secondary'))
-                .height(30).layoutWeight(1).textAlign(TextAlign.Center).borderRadius(99)
-                .animation({ duration: 200, curve: Curve.FastOutSlowIn })
-                .onClick(() => {
-                  this.triggerHaptic();
-                  this.savePollingInterval(ms);
-                })
-            }, (ms: number) => ms.toString())
-          }.width('100%')
-        }
-        .width('100%').height(38).padding(4).borderRadius(99)
-        .backgroundColor($r('app.color.dashboard_surface_muted'))
-        .onAreaChange((_old: Area, area: Area) => {
-          this.pollingBarWidth = area.width as number;
         })
       }
+
+      Divider().color($r('app.color.dashboard_border_soft'))
+
+      // Biometric App Lock toggle
+      Row() {
+        Column({ space: 2 }) {
+          Text('生物识别应用锁')
+            .fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+          Text('启动或切后台超 30 秒需指纹/人脸解锁')
+            .fontSize(11).fontColor($r('app.color.text_hint'))
+        }
+        .alignItems(HorizontalAlign.Start).layoutWeight(1)
+
+        Toggle({ type: ToggleType.Switch, isOn: this.appLockEnabled })
+          .selectedColor($r('app.color.accent_color'))
+          .enabled(!this.isTogglingAppLock)
+          .onChange((val: boolean) => {
+            if (val !== this.appLockEnabled) {
+              this.handleToggleAppLock(val);
+            }
+          })
+      }
+      .width('100%')
     }
     .width('100%').padding(16).backgroundColor($r('app.color.card_background')).borderRadius(22)
     .border({ width: 1, color: $r('app.color.dashboard_border') })
@@ -740,7 +871,7 @@ export struct SettingsPage {
 
   @Builder
   quietFooterInfo() {
-    Text(`TorrentPilot v1.3.0 · qB ${this.serverVersion || '--'} · API ${this.webApiVersion || '--'}`)
+    Text(`TorrentPilot v${AppConstants.APP_VERSION} · qB ${this.serverVersion || '--'} · API ${this.webApiVersion || '--'}`)
       .fontSize(11)
       .fontColor($r('app.color.text_hint'))
       .opacity(0.75)
@@ -802,36 +933,18 @@ export struct SettingsPage {
       .width('100%')
       .alignItems(HorizontalAlign.Center)
 
-      Row({ space: 10 }) {
-        Button('取消')
-          .layoutWeight(1)
-          .height(44)
-          .fontSize(14)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary'))
-          .backgroundColor($r('app.color.modal_input_bg'))
-          .border({ width: 1, color: $r('app.color.dashboard_border') })
-          .borderRadius(999)
-          .enabled(!this.isDisconnecting)
-          .onClick(() => {
-            this.showDisconnectConfirm = false;
-          })
-
-        Button(this.isDisconnecting ? '断开中…' : '确认断开')
-          .layoutWeight(1)
-          .height(44)
-          .fontSize(14)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.tab_active_fg'))
-          .backgroundColor($r('app.color.error_color'))
-          .borderRadius(999)
-          .enabled(!this.isDisconnecting)
-          .onClick(() => {
-            this.handleDisconnect();
-          })
-      }
-      .width('100%')
-      .margin({ top: 4 })
+      TpDialogActions({
+        cancelLabel: '取消',
+        confirmLabel: '确认断开',
+        isDanger: true,
+        isLoading: this.isDisconnecting,
+        onCancel: () => {
+          this.showDisconnectConfirm = false;
+        },
+        onConfirm: () => {
+          this.handleDisconnect();
+        }
+      })
     }
   }
 
@@ -845,18 +958,31 @@ export struct SettingsPage {
       }
     }) {
       Column({ space: 14 }) {
-        Row() {
-          Text('已保存的服务器')
+        Row({ space: 6 }) {
+          Text('多服务器总览')
             .fontSize(18)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_primary'))
           Blank()
+          if (this.savedServers.length > 0) {
+            Text(this.isProbingServers ? '巡检中…' : '一键巡检')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.accent_color'))
+              .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+              .backgroundColor($r('app.color.dashboard_surface_info'))
+              .borderRadius(999)
+              .enabled(!this.isProbingServers)
+              .onClick(() => {
+                this.handleProbeAllServers();
+              })
+          }
           Text('+ 添加')
-            .fontSize(13)
+            .fontSize(12)
             .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.accent_color'))
-            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-            .backgroundColor($r('app.color.dashboard_surface_info'))
+            .fontColor($r('app.color.tab_active_fg'))
+            .padding({ left: 11, right: 11, top: 6, bottom: 6 })
+            .backgroundColor($r('app.color.accent_color'))
             .borderRadius(999)
             .onClick(() => {
               this.showServerListSheet = false;
@@ -873,54 +999,77 @@ export struct SettingsPage {
         } else {
           Column({ space: 8 }) {
             ForEach(this.savedServers, (srv: ServerConfig) => {
-              Row({ space: 10 }) {
-                Column({ space: 2 }) {
-                  Text(srv.getDisplayName())
-                    .fontSize(14)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor($r('app.color.text_primary'))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text(`${srv.url} · ${srv.username || 'API Key'}`)
-                    .fontSize(11)
-                    .fontColor($r('app.color.text_secondary'))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                }
-                .layoutWeight(1)
-                .alignItems(HorizontalAlign.Start)
-                .onClick(() => {
-                  this.handleSwitchServer(srv.id);
-                })
+              Column({ space: 6 }) {
+                Row({ space: 10 }) {
+                  Column({ space: 2 }) {
+                    Row({ space: 6 }) {
+                      if (this.serverSnapshots[srv.id] !== undefined) {
+                        Row()
+                          .width(7).height(7).borderRadius(3.5)
+                          .backgroundColor(this.serverSnapshots[srv.id].online ? $r('app.color.success_color') : $r('app.color.error_color'))
+                      }
+                      Text(srv.getDisplayName())
+                        .fontSize(14)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor($r('app.color.text_primary'))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      if (this.serverSnapshots[srv.id] !== undefined && this.serverSnapshots[srv.id].online && this.serverSnapshots[srv.id].latencyMs > 0) {
+                        Text(`${this.serverSnapshots[srv.id].latencyMs}ms`)
+                          .fontSize(10).fontWeight(FontWeight.Medium).fontColor($r('app.color.success_color'))
+                      }
+                    }
+                    Text(`${srv.url} · ${srv.username || 'API Key'}`)
+                      .fontSize(11)
+                      .fontColor($r('app.color.text_secondary'))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+                  .onClick(() => {
+                    this.handleSwitchServer(srv.id);
+                  })
 
-                if (this.connectionManager.serverConfig?.id === srv.id && this.isConnected) {
-                  Text('当前')
+                  if (this.connectionManager.serverConfig?.id === srv.id && this.isConnected) {
+                    Text('当前')
+                      .fontSize(11)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor($r('app.color.success_color'))
+                      .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                      .backgroundColor($r('app.color.dashboard_surface_success'))
+                      .borderRadius(999)
+                  } else {
+                    Text('切换')
+                      .fontSize(11)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor($r('app.color.accent_color'))
+                      .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                      .backgroundColor($r('app.color.dashboard_surface_info'))
+                      .borderRadius(999)
+                      .onClick(() => {
+                        this.handleSwitchServer(srv.id);
+                      })
+                  }
+
+                  Text('删除')
                     .fontSize(11)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor($r('app.color.success_color'))
-                    .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-                    .backgroundColor($r('app.color.dashboard_surface_success'))
-                    .borderRadius(999)
-                } else {
-                  Text('切换')
-                    .fontSize(11)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor($r('app.color.accent_color'))
-                    .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-                    .backgroundColor($r('app.color.dashboard_surface_info'))
-                    .borderRadius(999)
+                    .fontColor($r('app.color.error_color'))
+                    .padding({ left: 6, right: 6, top: 4, bottom: 4 })
                     .onClick(() => {
-                      this.handleSwitchServer(srv.id);
+                      this.handleDeleteServer(srv.id);
                     })
                 }
+                .width('100%')
 
-                Text('删除')
-                  .fontSize(11)
-                  .fontColor($r('app.color.error_color'))
-                  .padding({ left: 6, right: 6, top: 4, bottom: 4 })
-                  .onClick(() => {
-                    this.handleDeleteServer(srv.id);
-                  })
+                if (this.serverSnapshots[srv.id] !== undefined) {
+                  Text(this.serverSnapshots[srv.id].getSummaryLine())
+                    .fontSize(11)
+                    .fontColor(this.serverSnapshots[srv.id].online ? $r('app.color.accent_color') : $r('app.color.error_color'))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                }
               }
               .width('100%')
               .padding(12)
@@ -946,25 +1095,15 @@ export struct SettingsPage {
       }
     }) {
       Column({ space: 12 }) {
-        Row() {
-          Column({ space: 2 }) {
-            Text('服务端参数与定时限速')
-              .fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
-            Text('基于 qBittorrent app/preferences 实时同步')
-              .fontSize(12).fontColor($r('app.color.text_secondary'))
+        TpSheetHeader({
+          title: '服务端参数与定时限速',
+          subtitle: '基于 qBittorrent app/preferences 实时同步',
+          onClose: () => {
+            if (!this.isSavingServerPrefs) {
+              this.showServerPrefsSheet = false;
+            }
           }
-          .alignItems(HorizontalAlign.Start)
-          Blank()
-          Text('关闭')
-            .fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_secondary'))
-            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-            .backgroundColor($r('app.color.modal_input_bg')).borderRadius(999)
-            .onClick(() => {
-              if (!this.isSavingServerPrefs) {
-                this.showServerPrefsSheet = false;
-              }
-            })
-        }.width('100%')
+        })
 
         if (this.isLoadingServerPrefs) {
           Row({ space: 8 }) {
@@ -1017,64 +1156,65 @@ export struct SettingsPage {
 
               // Time range inputs
               Row({ space: 10 }) {
-                Column({ space: 4 }) {
-                  Text('开始时段（0-23 点）').fontSize(11).fontColor($r('app.color.text_secondary')).width('100%')
-                  TextInput({ placeholder: '8', text: this.prefFromHourInput })
-                    .type(InputType.Number).height(42).fontColor($r('app.color.text_primary'))
-                    .backgroundColor($r('app.color.modal_input_bg'))
-                    .border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(12)
-                    .onChange((v: string) => { this.prefFromHourInput = v; })
+                Column() {
+                  TpFormField({
+                    label: '开始时段（0-23 点）',
+                    placeholder: '8',
+                    value: this.prefFromHourInput,
+                    inputType: InputType.Number,
+                    onValueChange: (v: string) => { this.prefFromHourInput = v; }
+                  })
                 }.layoutWeight(1)
 
-                Column({ space: 4 }) {
-                  Text('结束时段（0-23 点）').fontSize(11).fontColor($r('app.color.text_secondary')).width('100%')
-                  TextInput({ placeholder: '23', text: this.prefToHourInput })
-                    .type(InputType.Number).height(42).fontColor($r('app.color.text_primary'))
-                    .backgroundColor($r('app.color.modal_input_bg'))
-                    .border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(12)
-                    .onChange((v: string) => { this.prefToHourInput = v; })
+                Column() {
+                  TpFormField({
+                    label: '结束时段（0-23 点）',
+                    placeholder: '23',
+                    value: this.prefToHourInput,
+                    inputType: InputType.Number,
+                    onValueChange: (v: string) => { this.prefToHourInput = v; }
+                  })
                 }.layoutWeight(1)
               }.width('100%')
 
               // Alt speed limits
               Row({ space: 10 }) {
-                Column({ space: 4 }) {
-                  Text('备用下载限速 (KB/s)').fontSize(11).fontColor($r('app.color.text_secondary')).width('100%')
-                  TextInput({ placeholder: '0 = 不限', text: this.prefAltDlKbsInput })
-                    .type(InputType.Number).height(42).fontColor($r('app.color.text_primary'))
-                    .backgroundColor($r('app.color.modal_input_bg'))
-                    .border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(12)
-                    .onChange((v: string) => { this.prefAltDlKbsInput = v; })
+                Column() {
+                  TpFormField({
+                    label: '备用下载限速 (KB/s)',
+                    placeholder: '0 = 不限',
+                    value: this.prefAltDlKbsInput,
+                    inputType: InputType.Number,
+                    onValueChange: (v: string) => { this.prefAltDlKbsInput = v; }
+                  })
                 }.layoutWeight(1)
 
-                Column({ space: 4 }) {
-                  Text('备用上传限速 (KB/s)').fontSize(11).fontColor($r('app.color.text_secondary')).width('100%')
-                  TextInput({ placeholder: '0 = 不限', text: this.prefAltUlKbsInput })
-                    .type(InputType.Number).height(42).fontColor($r('app.color.text_primary'))
-                    .backgroundColor($r('app.color.modal_input_bg'))
-                    .border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(12)
-                    .onChange((v: string) => { this.prefAltUlKbsInput = v; })
+                Column() {
+                  TpFormField({
+                    label: '备用上传限速 (KB/s)',
+                    placeholder: '0 = 不限',
+                    value: this.prefAltUlKbsInput,
+                    inputType: InputType.Number,
+                    onValueChange: (v: string) => { this.prefAltUlKbsInput = v; }
+                  })
                 }.layoutWeight(1)
               }.width('100%')
 
               // Default save path & max active downloads
-              Column({ space: 4 }) {
-                Text('服务端默认保存路径').fontSize(11).fontColor($r('app.color.text_secondary')).width('100%')
-                TextInput({ placeholder: '/downloads', text: this.prefSavePathInput })
-                  .height(42).fontColor($r('app.color.text_primary'))
-                  .backgroundColor($r('app.color.modal_input_bg'))
-                  .border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(12)
-                  .onChange((v: string) => { this.prefSavePathInput = v; })
-              }.width('100%')
+              TpFormField({
+                label: '服务端默认保存路径',
+                placeholder: '/downloads',
+                value: this.prefSavePathInput,
+                onValueChange: (v: string) => { this.prefSavePathInput = v; }
+              })
 
-              Column({ space: 4 }) {
-                Text('最大同时下载任务数（-1 表示不限）').fontSize(11).fontColor($r('app.color.text_secondary')).width('100%')
-                TextInput({ placeholder: '3', text: this.prefMaxActiveDlInput })
-                  .type(InputType.Number).height(42).fontColor($r('app.color.text_primary'))
-                  .backgroundColor($r('app.color.modal_input_bg'))
-                  .border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(12)
-                  .onChange((v: string) => { this.prefMaxActiveDlInput = v; })
-              }.width('100%')
+              TpFormField({
+                label: '最大同时下载任务数（-1 表示不限）',
+                placeholder: '3',
+                value: this.prefMaxActiveDlInput,
+                inputType: InputType.Number,
+                onValueChange: (v: string) => { this.prefMaxActiveDlInput = v; }
+              })
             }
             .width('100%')
           }
@@ -1090,6 +1230,188 @@ export struct SettingsPage {
             .onClick(() => {
               this.handleSaveServerPrefs();
             })
+        }
+      }
+      .width('100%')
+    }
+  }
+
+  @Builder
+  feedbackSheet() {
+    FloatingBottomSheet({
+      onDismiss: () => {
+        this.showFeedbackSheet = false;
+      }
+    }) {
+      Column({ space: 12 }) {
+        TpSheetHeader({
+          title: '问题反馈与新功能建议',
+          subtitle: `直达开发者邮箱：${AppConstants.FEEDBACK_EMAIL}`,
+          onClose: () => {
+            this.showFeedbackSheet = false;
+          }
+        })
+
+        // Feedback category chips
+        Row({ space: 8 }) {
+          ForEach([0, 1, 2], (idx: number) => {
+            Text(this.getFeedbackTypeLabel(idx))
+              .layoutWeight(1)
+              .textAlign(TextAlign.Center)
+              .fontSize(12)
+              .fontWeight(this.feedbackTypeIndex === idx ? FontWeight.Bold : FontWeight.Medium)
+              .fontColor(this.feedbackTypeIndex === idx ? $r('app.color.tab_active_fg') : $r('app.color.text_primary'))
+              .padding({ top: 9, bottom: 9 })
+              .backgroundColor(this.feedbackTypeIndex === idx ? $r('app.color.accent_color') : $r('app.color.modal_input_bg'))
+              .border({ width: 1, color: this.feedbackTypeIndex === idx ? $r('app.color.accent_color') : $r('app.color.dashboard_border') })
+              .borderRadius(12)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+              .onClick(() => {
+                this.triggerHaptic();
+                this.feedbackTypeIndex = idx;
+              })
+          }, (idx: number) => `${idx}`)
+        }.width('100%')
+
+        TextInput({ placeholder: '简短标题（如：RSS 规则保存异常 / 希望增加 XX 功能）', text: this.feedbackTitleInput })
+          .height(44).fontSize(13).fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_hint'))
+          .backgroundColor($r('app.color.modal_input_bg'))
+          .border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(12)
+          .onChange((v: string) => { this.feedbackTitleInput = v; })
+
+        TextArea({ placeholder: '详细描述复现步骤或你的功能想法…', text: this.feedbackBodyInput })
+          .height(104).fontSize(13).fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_hint'))
+          .backgroundColor($r('app.color.modal_input_bg'))
+          .border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(12)
+          .onChange((v: string) => { this.feedbackBodyInput = v; })
+
+        Row() {
+          Column({ space: 2 }) {
+            Text('附带脱敏环境信息')
+              .fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+            Text(`v${AppConstants.APP_VERSION} · qB ${this.serverVersion || '--'} · 不含服务器地址与密码`)
+              .fontSize(10).fontColor($r('app.color.text_secondary'))
+          }
+          .alignItems(HorizontalAlign.Start).layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: this.feedbackAttachEnv })
+            .selectedColor($r('app.color.accent_color'))
+            .onChange((val: boolean) => {
+              this.feedbackAttachEnv = val;
+            })
+        }
+        .width('100%').padding(10)
+        .backgroundColor($r('app.color.modal_input_bg'))
+        .border({ width: 1, color: $r('app.color.dashboard_border_soft') })
+        .borderRadius(12)
+
+        Row({ space: 10 }) {
+          Button('复制内容')
+            .layoutWeight(1).height(46).fontSize(13).fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary'))
+            .backgroundColor($r('app.color.modal_input_bg'))
+            .border({ width: 1, color: $r('app.color.dashboard_border') })
+            .borderRadius(999)
+            .onClick(() => {
+              this.copyFeedbackToClipboard(false);
+            })
+
+          Button('发送邮件')
+            .layoutWeight(1.8).height(46).fontSize(14).fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.tab_active_fg'))
+            .backgroundColor($r('app.color.accent_color'))
+            .borderRadius(999)
+            .shadow({ radius: 12, color: '#380A59F7', offsetY: 4 })
+            .onClick(() => {
+              this.handleSendFeedbackEmail();
+            })
+        }.width('100%')
+      }
+      .width('100%')
+    }
+  }
+
+  @Builder
+  historySheet() {
+    FloatingBottomSheet({
+      onDismiss: () => {
+        this.showHistorySheet = false;
+      }
+    }) {
+      Column({ space: 12 }) {
+        Row({ space: 8 }) {
+          Column({ space: 2 }) {
+            Text('推送与下载历史')
+              .fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+            Text(`共 ${this.downloadHistory.length} 条记录 · 移除后可重新推送`)
+              .fontSize(11).fontColor($r('app.color.text_secondary'))
+          }
+          .alignItems(HorizontalAlign.Start)
+          Blank()
+          if (this.downloadHistory.length > 0) {
+            Text('清空')
+              .fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.error_color'))
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+              .backgroundColor($r('app.color.dashboard_surface_danger')).borderRadius(999)
+              .onClick(() => { this.handleClearAllHistory(); })
+          }
+          Text('关闭')
+            .fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_secondary'))
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .backgroundColor($r('app.color.modal_input_bg')).borderRadius(999)
+            .onClick(() => { this.showHistorySheet = false; })
+        }.width('100%')
+
+        Row({ space: 6 }) {
+          ForEach(['all', 'rss', 'search'], (src: string) => {
+            Text(src === 'all' ? '全部' : (src === 'rss' ? 'RSS 订阅' : '种子搜索'))
+              .layoutWeight(1).textAlign(TextAlign.Center).height(32)
+              .fontSize(12).fontWeight(this.historyFilterSource === src ? FontWeight.Bold : FontWeight.Medium)
+              .fontColor(this.historyFilterSource === src ? $r('app.color.tab_active_fg') : $r('app.color.text_secondary'))
+              .backgroundColor(this.historyFilterSource === src ? $r('app.color.accent_color') : $r('app.color.modal_input_bg'))
+              .borderRadius(999)
+              .onClick(() => {
+                this.triggerHaptic();
+                this.historyFilterSource = src;
+              })
+          }, (src: string) => src)
+        }.width('100%')
+
+        if (this.getFilteredHistory().length === 0) {
+          Text('暂无推送历史记录')
+            .fontSize(13).fontColor($r('app.color.text_secondary')).padding({ top: 24, bottom: 24 })
+        } else {
+          Scroll() {
+            Column({ space: 8 }) {
+              ForEach(this.getFilteredHistory(), (rec: DownloadHistoryRecord) => {
+                Row({ space: 10 }) {
+                  Column({ space: 3 }) {
+                    Text(rec.title.length > 0 ? rec.title : rec.key)
+                      .fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+                      .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Row({ space: 6 }) {
+                      Text(rec.getSourceLabel())
+                        .fontSize(10).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
+                        .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                        .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(6)
+                      Text(rec.getFormattedTime())
+                        .fontSize(10).fontColor($r('app.color.text_hint'))
+                    }
+                  }
+                  .alignItems(HorizontalAlign.Start).layoutWeight(1)
+
+                  Text('移除')
+                    .fontSize(11).fontWeight(FontWeight.Medium).fontColor($r('app.color.error_color'))
+                    .padding({ left: 9, right: 9, top: 5, bottom: 5 })
+                    .backgroundColor($r('app.color.dashboard_surface_danger')).borderRadius(999)
+                    .onClick(() => { this.handleRemoveHistoryItem(rec); })
+                }
+                .width('100%').padding(11)
+                .backgroundColor($r('app.color.modal_input_bg'))
+                .border({ width: 1, color: $r('app.color.dashboard_border_soft') }).borderRadius(14)
+              }, (rec: DownloadHistoryRecord) => `${rec.key}_${rec.timestamp}`)
+            }.width('100%')
+          }
+          .constraintSize({ maxHeight: 340 }).scrollBar(BarState.Off)
         }
       }
       .width('100%')

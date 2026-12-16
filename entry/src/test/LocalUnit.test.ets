@@ -11,7 +11,12 @@ import { DownloadTemplate } from '../main/ets/model/DownloadTemplate';
 import { WidgetDataHelper, WidgetSnapshot } from '../main/ets/widget/WidgetDataHelper';
 import { SearchPlugin, SearchPluginPreset, SearchResultItem } from '../main/ets/model/SearchResult';
 import { ServerPreferences } from '../main/ets/model/ServerPreferences';
+import { ServerStatusSnapshot } from '../main/ets/model/ServerStatusSnapshot';
+import { DownloadHistoryRecord } from '../main/ets/model/DownloadHistoryRecord';
+import { AppConstants } from '../main/ets/common/constants/AppConstants';
+import { AppLockService } from '../main/ets/service/AppLockService';
 import { HttpClient } from '../main/ets/network/HttpClient';
+import { TpLayoutMath, TpRadius } from '../main/ets/ui/tokens/TpTokens';
 
 export default function localUnitTest() {
   describe('FormatUtilsTests', () => {
@@ -337,6 +342,50 @@ export default function localUnitTest() {
       const catalog: SearchPluginPreset[] = SearchPluginPreset.getCatalog();
       expect(catalog.length >= 5).assertTrue();
       expect(catalog[0].url.startsWith('https://')).assertTrue();
+    });
+
+    it('resolves smart adaptive polling, app lock grace period, history and server snapshots', 0, () => {
+      // Smart adaptive polling
+      expect(AppConstants.resolveEffectivePollingMs(AppConstants.POLLING_INTERVAL_SMART, true)).assertEqual(2000);
+      expect(AppConstants.resolveEffectivePollingMs(AppConstants.POLLING_INTERVAL_SMART, false)).assertEqual(6000);
+      expect(AppConstants.resolveEffectivePollingMs(5000, true)).assertEqual(5000);
+
+      // App lock 30s grace period
+      expect(AppLockService.shouldLockOnResume(false, 1000, 99999)).assertFalse();
+      expect(AppLockService.shouldLockOnResume(true, 10000, 25000, 30000)).assertFalse();
+      expect(AppLockService.shouldLockOnResume(true, 10000, 45000, 30000)).assertTrue();
+
+      // ServerStatusSnapshot summary
+      const onlineSnap: ServerStatusSnapshot = new ServerStatusSnapshot('s1');
+      onlineSnap.online = true;
+      onlineSnap.dlSpeed = 1048576;
+      onlineSnap.ulSpeed = 524288;
+      onlineSnap.freeSpaceOnDisk = 10737418240;
+      expect(onlineSnap.getSummaryLine().includes('1.0 MB/s')).assertTrue();
+      expect(onlineSnap.getSummaryLine().includes('10.00 GB')).assertTrue();
+
+      const offlineSnap: ServerStatusSnapshot = new ServerStatusSnapshot('s2');
+      offlineSnap.online = false;
+      offlineSnap.errorText = '连接超时';
+      expect(offlineSnap.getSummaryLine()).assertEqual('离线 · 连接超时');
+
+      // DownloadHistoryRecord round-trip
+      const rec: DownloadHistoryRecord = new DownloadHistoryRecord('k1', 'Ubuntu 24.04', 'search', 'abc123', 'magnet:?xt=urn:btih:abc123', 1765872000000);
+      const restored: DownloadHistoryRecord = DownloadHistoryRecord.fromJson(rec.toJson());
+      expect(restored.title).assertEqual('Ubuntu 24.04');
+      expect(restored.getSourceLabel()).assertEqual('种子搜索');
+      expect(restored.hash).assertEqual('abc123');
+    });
+
+    it('computes TpUI segmented control geometry and guards invalid bounds', 0, () => {
+      expect(TpRadius.PILL).assertEqual(999);
+      expect(TpLayoutMath.clampIndex(-2, 3)).assertEqual(0);
+      expect(TpLayoutMath.clampIndex(5, 3)).assertEqual(2);
+      expect(TpLayoutMath.clampIndex(1, 0)).assertEqual(0);
+      expect(TpLayoutMath.computeSegmentItemWidth(308, 3, 4)).assertEqual(100);
+      expect(TpLayoutMath.computeSegmentItemWidth(0, 3, 4)).assertEqual(0);
+      expect(TpLayoutMath.computeSegmentOffset(308, 3, 2, 4)).assertEqual(200);
+      expect(TpLayoutMath.computeSegmentOffset(308, 3, 9, 4)).assertEqual(200);
     });
   });
 }

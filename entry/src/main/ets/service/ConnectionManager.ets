@@ -1,6 +1,8 @@
 import { QbittorrentApi } from '../network/QbittorrentApi';
 import { PreferencesStore } from '../store/PreferencesStore';
 import { ServerConfig } from '../model/ServerConfig';
+import { ServerStatusSnapshot } from '../model/ServerStatusSnapshot';
+import { SyncMainData } from '../model/SyncMainData';
 import { ApiResult } from '../model/ApiResult';
 import { Logger } from '../common/utils/Logger';
 
@@ -126,6 +128,58 @@ export class ConnectionManager {
       next.push(config);
     }
     this.savedServers = next;
+  }
+
+  async probeAllSavedServers(): Promise<ServerStatusSnapshot[]> {
+    const list: ServerConfig[] = this.savedServers.slice();
+    const tasks: Promise<ServerStatusSnapshot>[] = [];
+    for (const srv of list) {
+      tasks.push(this.probeSingleServer(srv));
+    }
+    return await Promise.all(tasks);
+  }
+
+  private async probeSingleServer(srv: ServerConfig): Promise<ServerStatusSnapshot> {
+    const snap: ServerStatusSnapshot = new ServerStatusSnapshot(srv.id);
+    const startMs: number = Date.now();
+    const probeApi: QbittorrentApi = new QbittorrentApi(false);
+    try {
+      const loginRes: ApiResult<string> = await probeApi.login(srv.url, srv.username, srv.password, srv.apiKey);
+      if (!loginRes.success) {
+        snap.online = false;
+        snap.errorText = loginRes.error || '认证失败';
+        return snap;
+      }
+      const mainRes: ApiResult<SyncMainData> = await probeApi.getMainData(0);
+      snap.latencyMs = Math.max(1, Date.now() - startMs);
+      if (mainRes.success && mainRes.data !== null) {
+        const data: SyncMainData = mainRes.data as SyncMainData;
+        snap.online = true;
+        if (data.server_state !== null) {
+          snap.dlSpeed = data.server_state.dl_info_speed;
+          snap.ulSpeed = data.server_state.up_info_speed;
+          snap.freeSpaceOnDisk = data.server_state.free_space_on_disk;
+        }
+        const hashes: string[] = Object.keys(data.torrents);
+        snap.totalCount = hashes.length;
+        let active: number = 0;
+        for (const h of hashes) {
+          const patch: Record<string, Object> = data.torrents[h];
+          const dlspeedRaw: Object | undefined = patch['dlspeed'];
+          if (typeof dlspeedRaw === 'number' && (dlspeedRaw as number) > 0) {
+            active++;
+          }
+        }
+        snap.activeCount = active;
+      } else {
+        snap.online = true;
+      }
+      await probeApi.logout();
+    } catch (_err) {
+      snap.online = false;
+      snap.errorText = '连接超时';
+    }
+    return snap;
   }
 
   async autoReconnect(): Promise<boolean> {

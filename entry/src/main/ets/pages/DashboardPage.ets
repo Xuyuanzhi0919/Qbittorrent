@@ -8,11 +8,9 @@ import { AppConstants } from '../common/constants/AppConstants';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppService } from './Index';
 import { motion } from '@kit.MultimodalAwarenessKit';
-import { BusinessError } from '@kit.BasicServicesKit';
-import { vibrator } from '@kit.SensorServiceKit';
 
 import { ProgressBar } from '../components/ProgressBar';
-import { FloatingBottomSheet, CenterAlertDialog } from '../components/ModalContainer';
+import { FloatingBottomSheet, CenterAlertDialog, TpAuroraBackdrop, TpFormField, TpHaptics } from '../ui';
 
 @Component
 export struct DashboardPage {
@@ -144,17 +142,8 @@ export struct DashboardPage {
     }, 180));
   }
 
-  private triggerHaptic(effectId: string = 'haptic.effect.soft'): void {
-    try {
-      vibrator.startVibration(
-        { type: 'preset', effectId: effectId, count: 1 },
-        { usage: 'touch' }
-      ).catch((_err: BusinessError) => {
-        // Ignore on unsupported devices
-      });
-    } catch (_err) {
-      // Ignore
-    }
+  private triggerHaptic(_effectId: string = 'haptic.effect.soft'): void {
+    TpHaptics.light();
   }
 
   private onAnySheetChanged(): void {
@@ -283,16 +272,20 @@ export struct DashboardPage {
       return;
     }
     if (this.refreshInterval === -1) {
-      const interval: number = this.pollingInterval >= 1000 ? this.pollingInterval : AppConstants.DEFAULT_POLLING_INTERVAL;
-      this.refreshInterval = setInterval(() => {
-        this.refreshData();
+      const isActive: boolean = this.downloadingCount > 0 || this.dlSpeed > 0 || this.ulSpeed > 0;
+      const interval: number = AppConstants.resolveEffectivePollingMs(this.pollingInterval, isActive);
+      this.refreshInterval = setTimeout(() => {
+        this.refreshInterval = -1;
+        this.refreshData().finally(() => {
+          this.startAutoRefresh();
+        });
       }, interval);
     }
   }
 
   private stopAutoRefresh(): void {
     if (this.refreshInterval !== -1) {
-      clearInterval(this.refreshInterval);
+      clearTimeout(this.refreshInterval);
       this.refreshInterval = -1;
     }
   }
@@ -692,66 +685,9 @@ export struct DashboardPage {
     });
   }
 
-  @Builder
-  private ambientPageBackground() {
-    Stack() {
-      // Multi-stop light/dark adaptive gradient canvas
-      Column()
-        .width('100%')
-        .height('100%')
-        .linearGradient({
-          angle: 165,
-          colors: [
-            [$r('app.color.page_gradient_top'), 0],
-            [$r('app.color.page_gradient_mid'), 0.28],
-            [$r('app.color.page_background'), 0.72]
-          ]
-        })
-
-      // Upper-right breathing aurora orb
-      Row()
-        .width(260)
-        .height(260)
-        .borderRadius(130)
-        .backgroundColor($r('app.color.login_decor_primary'))
-        .opacity(this.ambientBreath ? 0.58 : 0.30)
-        .scale({ x: this.ambientBreath ? 1.12 : 0.94, y: this.ambientBreath ? 1.12 : 0.94 })
-        .translate({ x: this.ambientBreath ? -12 : 8, y: this.ambientBreath ? 10 : -8 })
-        .blur(76)
-        .position({ x: '48%', y: -60 })
-        .animation({
-          duration: 4200,
-          curve: Curve.EaseInOut,
-          iterations: -1,
-          playMode: PlayMode.Alternate
-        })
-
-      // Lower-left secondary soft glow
-      Row()
-        .width(220)
-        .height(220)
-        .borderRadius(110)
-        .backgroundColor($r('app.color.login_decor_secondary'))
-        .opacity(this.ambientBreath ? 0.42 : 0.22)
-        .scale({ x: this.ambientBreath ? 0.95 : 1.08, y: this.ambientBreath ? 0.95 : 1.08 })
-        .translate({ x: this.ambientBreath ? 14 : -8, y: this.ambientBreath ? -12 : 8 })
-        .blur(70)
-        .position({ x: -70, y: 240 })
-        .animation({
-          duration: 5000,
-          curve: Curve.EaseInOut,
-          iterations: -1,
-          playMode: PlayMode.Alternate
-        })
-    }
-    .width('100%')
-    .height('100%')
-    .hitTestBehavior(HitTestMode.None)
-  }
-
   build() {
     Stack() {
-      this.ambientPageBackground()
+      TpAuroraBackdrop()
 
       Refresh({ refreshing: $$this.isPullRefreshing }) {
         Scroll() {
@@ -1617,22 +1553,16 @@ export struct DashboardPage {
       .padding({ bottom: 20 })
 
       Column({ space: 8 }) {
-        Text('↓ 下载速度上限（KB/s）')
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_secondary'))
-          .width('100%')
-        TextInput({ placeholder: '0 = 不限速', text: this.globalLimitDlInput })
-          .type(InputType.Number)
-          .height(48)
-          .placeholderColor($r('app.color.text_hint'))
-          .fontColor($r('app.color.text_primary'))
-          .caretColor($r('app.color.accent_color'))
-          .backgroundColor($r('app.color.dashboard_surface_soft'))
-          .borderRadius(14)
-          .onChange((v: string) => {
+        TpFormField({
+          label: '↓ 下载速度上限（KB/s）',
+          placeholder: '0 = 不限速',
+          value: this.globalLimitDlInput,
+          inputType: InputType.Number,
+          inputHeight: 48,
+          onValueChange: (v: string) => {
             this.globalLimitDlInput = v;
-          })
+          }
+        })
         Row({ space: 8 }) {
           this.speedPresetChip('不限速', '', true)
           this.speedPresetChip('1 MB/s', '1024', true)
@@ -1645,22 +1575,16 @@ export struct DashboardPage {
       .padding({ bottom: 20 })
 
       Column({ space: 8 }) {
-        Text('↑ 上传速度上限（KB/s）')
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_secondary'))
-          .width('100%')
-        TextInput({ placeholder: '0 = 不限速', text: this.globalLimitUlInput })
-          .type(InputType.Number)
-          .height(48)
-          .placeholderColor($r('app.color.text_hint'))
-          .fontColor($r('app.color.text_primary'))
-          .caretColor($r('app.color.accent_color'))
-          .backgroundColor($r('app.color.dashboard_surface_soft'))
-          .borderRadius(14)
-          .onChange((v: string) => {
+        TpFormField({
+          label: '↑ 上传速度上限（KB/s）',
+          placeholder: '0 = 不限速',
+          value: this.globalLimitUlInput,
+          inputType: InputType.Number,
+          inputHeight: 48,
+          onValueChange: (v: string) => {
             this.globalLimitUlInput = v;
-          })
+          }
+        })
         Row({ space: 8 }) {
           this.speedPresetChip('不限速', '', false)
           this.speedPresetChip('512 KB', '512', false)

@@ -1,17 +1,29 @@
 import { curves } from '@kit.ArkUI';
 import { hdsEffect } from '@kit.UIDesignKit';
-import { vibrator } from '@kit.SensorServiceKit';
-import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { QbittorrentService } from '../service/QbittorrentService';
 import { SearchCategory, SearchPlugin, SearchPluginPreset, SearchResultItem, SearchResultsPage } from '../model/SearchResult';
 import { RssArticle, ParsedRssTitle } from '../model/RssFeed';
 import { TorrentInfo } from '../model/TorrentInfo';
+import { DownloadHistoryRecord } from '../model/DownloadHistoryRecord';
 import { PreferencesStore } from '../store/PreferencesStore';
 import { FormatUtils } from '../common/utils/FormatUtils';
 import { AppService } from './Index';
-import { FloatingBottomSheet, CenterAlertDialog } from '../components/ModalContainer';
+import {
+  FloatingBottomSheet,
+  CenterAlertDialog,
+  TpAuroraBackdrop,
+  TpTopBar,
+  TpSegmentedControl,
+  TpFloatingBackTop,
+  TpToastBanner,
+  TpEmptyCard,
+  TpGlassCard,
+  TpDialogActions,
+  TpHaptics
+} from '../ui';
 
 @Component
 export struct SearchPage {
@@ -49,9 +61,7 @@ export struct SearchPage {
   @State searchBarOffsetY: number = 18;
   @State contentOpacity: number = 0;
   @State contentOffsetY: number = 22;
-  @State orbPulse: boolean = false;
   @State searchIconTick: number = 0;
-  @State backTopIconTick: number = 0;
 
   private readonly quickKeywords: string[] = ['Ubuntu', '4K', '1080p', 'HDR'];
   private readonly categories: SearchCategory[] = [
@@ -112,20 +122,10 @@ export struct SearchPage {
       this.contentOpacity = 1;
       this.contentOffsetY = 0;
     });
-    uiContext.animateTo({ duration: 4600, curve: Curve.EaseInOut, iterations: -1, playMode: PlayMode.Alternate }, () => {
-      this.orbPulse = true;
-    });
   }
 
-  private triggerHaptic(effectId: string = 'haptic.effect.click'): void {
-    try {
-      vibrator.startVibration(
-        { type: 'preset', effectId: effectId, count: 1 },
-        { id: 0, usage: 'touch' }
-      ).catch((_e: BusinessError) => {});
-    } catch (_err) {
-      // Ignore haptic failure on unsupported devices
-    }
+  private triggerHaptic(_effectId: string = 'haptic.effect.click'): void {
+    TpHaptics.light();
   }
 
   private showToast(msg: string): void {
@@ -512,6 +512,9 @@ export struct SearchPage {
       }
       this.addedUrls = next;
       await PreferencesStore.getInstance().savePushedDownloadKeys(next);
+      await PreferencesStore.getInstance().appendDownloadHistory(
+        new DownloadHistoryRecord(item.fileUrl, item.fileName, 'search', extractedHash, item.fileUrl, Date.now())
+      );
       this.showToast(`已添加下载：${item.fileName}`);
     } else {
       this.showToast('添加下载失败');
@@ -553,104 +556,48 @@ export struct SearchPage {
   build() {
     NavDestination() {
       Stack({ alignContent: Alignment.Bottom }) {
-        // Unified 3-stop aurora backdrop + breathing orbs
-        Stack() {
-          Column()
-            .width('100%')
-            .height('100%')
-            .linearGradient({
-              angle: 168,
-              colors: [
-                [$r('app.color.page_gradient_top'), 0.0],
-                [$r('app.color.page_gradient_mid'), 0.36],
-                [$r('app.color.page_background'), 0.82]
-              ]
-            })
-
-          Row()
-            .width(240)
-            .height(240)
-            .borderRadius(120)
-            .backgroundColor($r('app.color.dashboard_decor_primary'))
-            .opacity(this.orbPulse ? 0.52 : 0.28)
-            .blur(56)
-            .position({ x: '50%', y: -48 })
-
-          Row()
-            .width(190)
-            .height(190)
-            .borderRadius(95)
-            .backgroundColor($r('app.color.dashboard_decor_secondary'))
-            .opacity(this.orbPulse ? 0.28 : 0.48)
-            .blur(50)
-            .position({ x: -46, y: 200 })
-        }
-        .width('100%')
-        .height('100%')
-        .hitTestBehavior(HitTestMode.None)
+        TpAuroraBackdrop()
 
         // Main content
         Column({ space: 10 }) {
           // Header
-          Row({ space: 10 }) {
-            Row() {
-              SymbolGlyph($r('sys.symbol.chevron_left'))
-                .fontSize(17)
-                .fontColor([$r('app.color.text_primary')])
+          Row() {
+            TpTopBar({
+              title: '种子搜索',
+              subtitle: this.isSearching ? '正在聚合服务端插件结果…' : `已启用 ${this.getEnabledPluginCount()} 个服务端搜索插件`,
+              onBack: () => {
+                this.pathStack.pop();
+              }
+            }) {
+              Row({ space: 5 }) {
+                Row()
+                  .width(7).height(7).borderRadius(3.5)
+                  .backgroundColor(this.getEnabledPluginCount() > 0 ? $r('app.color.success_color') : $r('app.color.error_color'))
+                Text(`插件 ${this.getEnabledPluginCount()}/${this.plugins.length}`)
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.text_primary'))
+              }
+              .height(32)
+              .padding({ left: 11, right: 12 })
+              .backgroundColor($r('app.color.glass_bg_elevated'))
+              .border({ width: 1, color: $r('app.color.glass_border') })
+              .borderRadius(999)
+              .visualEffect(
+                new hdsEffect.HdsEffectBuilder()
+                  .pointLight({
+                    sourceType: hdsEffect.PointLightSourceType.NONE,
+                    illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER
+                  })
+                  .buildEffect()
+              )
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+              .onClick(() => {
+                this.triggerHaptic('haptic.effect.soft');
+                this.pluginSheetTab = this.plugins.length === 0 ? 1 : 0;
+                this.showPluginsSheet = true;
+              })
             }
-            .width(36).height(36)
-            .justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
-            .backgroundColor($r('app.color.glass_bg_elevated'))
-            .border({ width: 1, color: $r('app.color.glass_border') })
-            .borderRadius(18)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
-            .onClick(() => {
-              this.triggerHaptic('haptic.effect.soft');
-              this.pathStack.pop();
-            })
-
-            Column({ space: 1 }) {
-              Text('种子搜索')
-                .fontSize(20)
-                .fontWeight(FontWeight.Bold)
-                .fontColor($r('app.color.text_primary'))
-                .letterSpacing(-0.3)
-              Text(this.isSearching ? '正在聚合服务端插件结果…' : `已启用 ${this.getEnabledPluginCount()} 个服务端搜索插件`)
-                .fontSize(11)
-                .fontColor($r('app.color.text_secondary'))
-            }
-            .alignItems(HorizontalAlign.Start)
-
-            Blank()
-
-            Row({ space: 5 }) {
-              Row()
-                .width(7).height(7).borderRadius(3.5)
-                .backgroundColor(this.getEnabledPluginCount() > 0 ? $r('app.color.success_color') : $r('app.color.error_color'))
-              Text(`插件 ${this.getEnabledPluginCount()}/${this.plugins.length}`)
-                .fontSize(12)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.text_primary'))
-            }
-            .height(32)
-            .padding({ left: 11, right: 12 })
-            .backgroundColor($r('app.color.glass_bg_elevated'))
-            .border({ width: 1, color: $r('app.color.glass_border') })
-            .borderRadius(999)
-            .visualEffect(
-              new hdsEffect.HdsEffectBuilder()
-                .pointLight({
-                  sourceType: hdsEffect.PointLightSourceType.NONE,
-                  illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER
-                })
-                .buildEffect()
-            )
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
-            .onClick(() => {
-              this.triggerHaptic('haptic.effect.soft');
-              this.pluginSheetTab = this.plugins.length === 0 ? 1 : 0;
-              this.showPluginsSheet = true;
-            })
           }
           .width('100%')
           .opacity(this.headerOpacity)
@@ -858,74 +805,65 @@ export struct SearchPage {
               }
             } else if (this.results.length === 0) {
               ListItem() {
-                Column({ space: 12 }) {
-                  Row() {
-                    SymbolGlyph($r('sys.symbol.magnifyingglass'))
-                      .fontSize(26)
-                      .fontColor([$r('app.color.accent_color')])
-                      .symbolEffect(new PulseSymbolEffect(), true)
-                  }
-                  .width(56).height(56).borderRadius(28)
-                  .backgroundColor($r('app.color.dashboard_surface_info'))
-                  .justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
+                if (this.plugins.length === 0) {
+                  TpEmptyCard({
+                    icon: $r('sys.symbol.magnifyingglass'),
+                    title: '服务端尚未安装搜索插件',
+                    subtitle: '内置精选开源插件库，支持一键远程安装到 qBittorrent 服务端（需服务端具备 Python 3 环境）',
+                    actionLabel: '+ 一键安装搜索插件',
+                    onAction: () => {
+                      this.pluginSheetTab = 1;
+                      this.showPluginsSheet = true;
+                    }
+                  })
+                } else {
+                  TpGlassCard({ cardPadding: 26, contentSpace: 12 }) {
+                    Column({ space: 10 }) {
+                      Row() {
+                        SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                          .fontSize(26)
+                          .fontColor([$r('app.color.accent_color')])
+                          .symbolEffect(new PulseSymbolEffect(), true)
+                      }
+                      .width(56).height(56).borderRadius(28)
+                      .backgroundColor($r('app.color.dashboard_surface_info'))
+                      .justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
 
-                  Text(this.plugins.length === 0 ? '服务端尚未安装搜索插件' : '输入关键词开始全网搜种')
-                    .fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+                      Text('输入关键词开始全网搜种')
+                        .fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
 
-                  Text(this.plugins.length === 0
-                    ? '内置精选开源插件库，支持一键远程安装到 qBittorrent 服务端（需服务端具备 Python 3 环境）'
-                    : '聚合服务端已启用插件，默认按做种数降序，支持左滑一键推送下载')
-                    .fontSize(12).fontColor($r('app.color.text_secondary')).textAlign(TextAlign.Center)
+                      Text('聚合服务端已启用插件，默认按做种数降序，支持左滑一键推送下载')
+                        .fontSize(12).fontColor($r('app.color.text_secondary')).textAlign(TextAlign.Center)
 
-                  if (this.plugins.length === 0) {
-                    Button('+ 一键安装搜索插件')
-                      .height(42)
-                      .padding({ left: 20, right: 20 })
-                      .fontSize(13)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor($r('app.color.tab_active_fg'))
-                      .backgroundColor($r('app.color.accent_color'))
-                      .borderRadius(999)
-                      .shadow({ radius: 12, color: '#380A59F7', offsetY: 4 })
-                      .margin({ top: 4 })
-                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
-                      .onClick(() => {
-                        this.triggerHaptic();
-                        this.pluginSheetTab = 1;
-                        this.showPluginsSheet = true;
-                      })
-                  } else {
-                    Column({ space: 8 }) {
-                      Text(this.recentKeywords.length > 0 ? '最近搜索' : '快捷尝试')
-                        .fontSize(11).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_hint'))
+                      Column({ space: 8 }) {
+                        Text(this.recentKeywords.length > 0 ? '最近搜索' : '快捷尝试')
+                          .fontSize(11).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_hint'))
 
-                      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Center }) {
-                        ForEach(this.recentKeywords.length > 0 ? this.recentKeywords : this.quickKeywords, (kw: string) => {
-                          Text(kw)
-                            .fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
-                            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-                            .backgroundColor($r('app.color.dashboard_surface_info'))
-                            .borderRadius(999)
-                            .margin({ right: 6, bottom: 6 })
-                            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-                            .onClick(() => {
-                              this.keyword = kw;
-                              this.handleStartSearch();
-                            })
-                        }, (kw: string) => kw)
+                        Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Center }) {
+                          ForEach(this.recentKeywords.length > 0 ? this.recentKeywords : this.quickKeywords, (kw: string) => {
+                            Text(kw)
+                              .fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
+                              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                              .backgroundColor($r('app.color.dashboard_surface_info'))
+                              .borderRadius(999)
+                              .margin({ right: 6, bottom: 6 })
+                              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                              .onClick(() => {
+                                this.keyword = kw;
+                                this.handleStartSearch();
+                              })
+                          }, (kw: string) => kw)
+                        }
+                        .width('100%')
                       }
                       .width('100%')
+                      .padding({ top: 6 })
+                      .alignItems(HorizontalAlign.Center)
                     }
                     .width('100%')
-                    .padding({ top: 6 })
                     .alignItems(HorizontalAlign.Center)
                   }
                 }
-                .width('100%').padding(26)
-                .backgroundColor($r('app.color.card_background'))
-                .border({ width: 1, color: $r('app.color.dashboard_border') })
-                .borderRadius(22)
-                .alignItems(HorizontalAlign.Center)
               }
             } else {
               ForEach(this.results, (item: SearchResultItem, idx?: number) => {
@@ -967,72 +905,23 @@ export struct SearchPage {
         .animation({ duration: 220, curve: Curve.EaseOut })
 
         // Floating back-to-top glass button
-        if (this.showBackToTop && !this.hasAnyModalOpen()) {
-          Row() {
-            Row() {
-              SymbolGlyph($r('sys.symbol.chevron_up'))
-                .fontSize(18)
-                .fontColor([$r('app.color.text_primary')])
-                .symbolEffect(new BounceSymbolEffect(EffectScope.WHOLE, EffectDirection.UP), this.backTopIconTick)
-            }
-            .width(44).height(44).borderRadius(22)
-            .justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
-            .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, {
-              colorMode: ThemeColorMode.SYSTEM,
-              adaptiveColor: AdaptiveColor.DEFAULT,
-              scale: 1.0
-            })
-            .backgroundColor($r('app.color.glass_bg_elevated'))
-            .border({ width: 1, color: $r('app.color.glass_border') })
-            .shadow({ radius: 18, color: '#240F1729', offsetY: 6 })
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
-            .onClick(() => {
-              this.triggerHaptic('haptic.effect.soft');
-              this.backTopIconTick += 1;
+        Row() {
+          TpFloatingBackTop({
+            visible: this.showBackToTop && !this.hasAnyModalOpen(),
+            bottomOffset: 28,
+            rightOffset: 20,
+            onBackTop: () => {
               this.resultListScroller.scrollToIndex(0, true);
-            })
-          }
-          .width('100%').justifyContent(FlexAlign.End)
-          .padding({ right: 20, bottom: 28 })
-          .hitTestBehavior(HitTestMode.Transparent)
+            }
+          })
         }
+        .width('100%')
+        .justifyContent(FlexAlign.End)
+        .hitTestBehavior(HitTestMode.Transparent)
 
         // Lightweight floating glass toast
-        if (this.actionMessage.length > 0 && !this.hasAnyModalOpen()) {
-          Row({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.info_circle_fill'))
-              .fontSize(14)
-              .fontColor([$r('app.color.accent_color')])
-            Text(this.actionMessage)
-              .fontSize(12)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.text_primary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .constraintSize({ maxWidth: 260 })
-          }
-          .padding({ left: 14, right: 16, top: 10, bottom: 10 })
-          .backgroundBlurStyle(BlurStyle.COMPONENT_ULTRA_THIN, {
-            colorMode: ThemeColorMode.SYSTEM,
-            adaptiveColor: AdaptiveColor.DEFAULT,
-            scale: 1.0
-          })
-          .backgroundColor($r('app.color.glass_bg_elevated'))
-          .border({ width: 1, color: $r('app.color.glass_border') })
-          .borderRadius(999)
-          .shadow({ radius: 16, color: '#1F0F1729', offsetY: 6 })
-          .margin({ bottom: 26 })
-          .transition(
-            TransitionEffect.asymmetric(
-              TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 20 }))
-                .animation({ curve: curves.springMotion(0.35, 0.85) }),
-              TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 12 }))
-                .animation({ duration: 180, curve: Curve.EaseIn })
-            )
-          )
-          .onClick(() => {
-            this.actionMessage = '';
-          })
+        if (!this.hasAnyModalOpen()) {
+          TpToastBanner({ message: this.actionMessage, bottomOffset: 26 })
         }
 
         // Plugin Manager & Catalog Sheet
@@ -1259,30 +1148,15 @@ export struct SearchPage {
         .width('100%')
 
         // Dual tab switcher inside Plugin Sheet
-        Row({ space: 6 }) {
-          Text(`已安装 (${this.plugins.length})`)
-            .layoutWeight(1).textAlign(TextAlign.Center).height(34)
-            .fontSize(12).fontWeight(this.pluginSheetTab === 0 ? FontWeight.Bold : FontWeight.Medium)
-            .fontColor(this.pluginSheetTab === 0 ? $r('app.color.tab_active_fg') : $r('app.color.text_secondary'))
-            .backgroundColor(this.pluginSheetTab === 0 ? $r('app.color.accent_color') : $r('app.color.modal_input_bg'))
-            .borderRadius(999)
-            .onClick(() => {
-              this.triggerHaptic('haptic.effect.soft');
-              this.pluginSheetTab = 0;
-            })
-
-          Text('安装插件 / 市场')
-            .layoutWeight(1).textAlign(TextAlign.Center).height(34)
-            .fontSize(12).fontWeight(this.pluginSheetTab === 1 ? FontWeight.Bold : FontWeight.Medium)
-            .fontColor(this.pluginSheetTab === 1 ? $r('app.color.tab_active_fg') : $r('app.color.text_secondary'))
-            .backgroundColor(this.pluginSheetTab === 1 ? $r('app.color.accent_color') : $r('app.color.modal_input_bg'))
-            .borderRadius(999)
-            .onClick(() => {
-              this.triggerHaptic('haptic.effect.soft');
-              this.pluginSheetTab = 1;
-            })
-        }
-        .width('100%')
+        TpSegmentedControl({
+          items: [`已安装 (${this.plugins.length})`, '安装插件 / 市场'],
+          selectedIndex: this.pluginSheetTab,
+          controlHeight: 38,
+          fontSize: 12,
+          onSelect: (idx: number) => {
+            this.pluginSheetTab = idx;
+          }
+        })
 
         if (this.pluginSheetTab === 0) {
           if (this.isLoadingPlugins) {
@@ -1481,22 +1355,13 @@ export struct SearchPage {
       }
       .width('100%').alignItems(HorizontalAlign.Center)
 
-      Row({ space: 10 }) {
-        Button('取消')
-          .layoutWeight(1).height(44).fontSize(14).fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary'))
-          .backgroundColor($r('app.color.modal_input_bg'))
-          .border({ width: 1, color: $r('app.color.dashboard_border') })
-          .borderRadius(999)
-          .onClick(() => { this.pendingUninstallPlugin = null; })
-        Button('卸载')
-          .layoutWeight(1).height(44).fontSize(14).fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.tab_active_fg'))
-          .backgroundColor($r('app.color.error_color'))
-          .borderRadius(999)
-          .onClick(() => { this.confirmUninstallPlugin(); })
-      }
-      .width('100%').margin({ top: 4 })
+      TpDialogActions({
+        cancelLabel: '取消',
+        confirmLabel: '卸载',
+        isDanger: true,
+        onCancel: () => { this.pendingUninstallPlugin = null; },
+        onConfirm: () => { this.confirmUninstallPlugin(); }
+      })
     }
   }
 }

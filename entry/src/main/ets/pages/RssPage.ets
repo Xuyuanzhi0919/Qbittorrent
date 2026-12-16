@@ -1,7 +1,6 @@
 import { curves } from '@kit.ArkUI';
 import { hdsEffect } from '@kit.UIDesignKit';
-import { vibrator } from '@kit.SensorServiceKit';
-import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { QbittorrentService } from '../service/QbittorrentService';
@@ -9,9 +8,22 @@ import { RssFeed, RssArticle, ParsedRssTitle } from '../model/RssFeed';
 import { RssRule } from '../model/RssRule';
 import { TorrentInfo } from '../model/TorrentInfo';
 import { ServerPreferences } from '../model/ServerPreferences';
+import { DownloadHistoryRecord } from '../model/DownloadHistoryRecord';
 import { PreferencesStore } from '../store/PreferencesStore';
 import { AppService } from './Index';
-import { FloatingBottomSheet, CenterAlertDialog } from '../components/ModalContainer';
+import {
+  FloatingBottomSheet,
+  CenterAlertDialog,
+  TpAuroraBackdrop,
+  TpTopBar,
+  TpSegmentedControl,
+  TpFloatingBackTop,
+  TpToastBanner,
+  TpEmptyCard,
+  TpDialogActions,
+  TpFormField,
+  TpHaptics
+} from '../ui';
 
 @Component
 export struct RssPage {
@@ -43,12 +55,9 @@ export struct RssPage {
   @State tabOffsetY: number = 18;
   @State contentOpacity: number = 0;
   @State contentOffsetY: number = 22;
-  @State orbPulse: boolean = false;
-  @State tabBarWidth: number = 0;
   @State addBtnIconTick: number = 0;
   @State refreshIconTick: number = 0;
   @State gearIconTick: number = 0;
-  @State backTopIconTick: number = 0;
 
   // Add Feed Sheet
   @State showAddFeedSheet: boolean = false;
@@ -132,20 +141,10 @@ export struct RssPage {
       this.contentOpacity = 1;
       this.contentOffsetY = 0;
     });
-    uiContext.animateTo({ duration: 4600, curve: Curve.EaseInOut, iterations: -1, playMode: PlayMode.Alternate }, () => {
-      this.orbPulse = true;
-    });
   }
 
-  private triggerHaptic(effectId: string = 'haptic.effect.click'): void {
-    try {
-      vibrator.startVibration(
-        { type: 'preset', effectId: effectId, count: 1 },
-        { id: 0, usage: 'touch' }
-      ).catch((_e: BusinessError) => {});
-    } catch (_err) {
-      // Ignore haptic failure on unsupported devices
-    }
+  private triggerHaptic(_effectId: string = 'haptic.effect.click'): void {
+    TpHaptics.light();
   }
 
   private showToast(msg: string): void {
@@ -440,6 +439,9 @@ export struct RssPage {
       }
       this.pushedArticleKeys = next;
       await PreferencesStore.getInstance().savePushedDownloadKeys(next);
+      await PreferencesStore.getInstance().appendDownloadHistory(
+        new DownloadHistoryRecord(key, article.title, 'rss', extractedHash, target, Date.now())
+      );
       this.showToast(`已推送下载：${article.title}`);
     } else {
       this.showToast('推送下载失败');
@@ -743,6 +745,9 @@ export struct RssPage {
         if (extractedHash.length > 0 && !nextPushed.includes(extractedHash)) {
           nextPushed.push(extractedHash);
         }
+        await PreferencesStore.getInstance().appendDownloadHistory(
+          new DownloadHistoryRecord(key, article.title, 'rss', extractedHash, target, Date.now())
+        );
       }
     }
 
@@ -777,170 +782,116 @@ export struct RssPage {
   build() {
     NavDestination() {
       Stack({ alignContent: Alignment.Bottom }) {
-        // Unified 3-stop aurora backdrop + breathing orbs
-        Stack() {
-          Column()
-            .width('100%')
-            .height('100%')
-            .linearGradient({
-              angle: 168,
-              colors: [
-                [$r('app.color.page_gradient_top'), 0.0],
-                [$r('app.color.page_gradient_mid'), 0.36],
-                [$r('app.color.page_background'), 0.82]
-              ]
-            })
-
-          Row()
-            .width(240)
-            .height(240)
-            .borderRadius(120)
-            .backgroundColor($r('app.color.dashboard_decor_primary'))
-            .opacity(this.orbPulse ? 0.52 : 0.28)
-            .blur(56)
-            .position({ x: '52%', y: -50 })
-
-          Row()
-            .width(190)
-            .height(190)
-            .borderRadius(95)
-            .backgroundColor($r('app.color.dashboard_decor_secondary'))
-            .opacity(this.orbPulse ? 0.28 : 0.48)
-            .blur(50)
-            .position({ x: -50, y: 180 })
-        }
-        .width('100%')
-        .height('100%')
-        .hitTestBehavior(HitTestMode.None)
+        TpAuroraBackdrop()
 
         // Main content column
         Column({ space: 12 }) {
           // Header
-          Row({ space: 10 }) {
-            Row() {
-              SymbolGlyph($r('sys.symbol.chevron_left'))
-                .fontSize(17)
-                .fontColor([$r('app.color.text_primary')])
-            }
-            .width(36).height(36)
-            .justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
-            .backgroundColor($r('app.color.glass_bg_elevated'))
-            .border({ width: 1, color: $r('app.color.glass_border') })
-            .borderRadius(18)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
-            .onClick(() => {
-              this.triggerHaptic();
-              this.pathStack.pop();
-            })
+          Row() {
+            TpTopBar({
+              title: 'RSS 自动追更',
+              subtitle: `${this.feeds.length} 订阅源 · ${this.getEnabledRuleCount()}/${this.rules.length} 规则生效`,
+              onBack: () => {
+                this.pathStack.pop();
+              }
+            }) {
+              Row({ space: 8 }) {
+                if (this.multiSelectMode) {
+                  Text('全选未下')
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('app.color.accent_color'))
+                    .padding({ left: 11, right: 11, top: 7, bottom: 7 })
+                    .backgroundColor($r('app.color.dashboard_surface_info'))
+                    .borderRadius(999)
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                    .onClick(() => {
+                      this.selectAllUnpushedArticles();
+                    })
 
-            Column({ space: 1 }) {
-              Text('RSS 自动追更')
-                .fontSize(20)
-                .fontWeight(FontWeight.Bold)
-                .fontColor($r('app.color.text_primary'))
-                .letterSpacing(-0.3)
-              Text(`${this.feeds.length} 订阅源 · ${this.getEnabledRuleCount()}/${this.rules.length} 规则生效`)
-                .fontSize(11)
-                .fontColor($r('app.color.text_secondary'))
-            }
-            .alignItems(HorizontalAlign.Start)
+                  Text('取消')
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('app.color.text_secondary'))
+                    .padding({ left: 11, right: 11, top: 7, bottom: 7 })
+                    .backgroundColor($r('app.color.glass_bg_elevated'))
+                    .border({ width: 1, color: $r('app.color.glass_border') })
+                    .borderRadius(999)
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                    .onClick(() => {
+                      this.triggerHaptic();
+                      this.exitMultiSelect();
+                    })
+                } else {
+                  if (this.serverPrefs !== null) {
+                    Stack({ alignContent: Alignment.TopEnd }) {
+                      Row() {
+                        SymbolGlyph($r('sys.symbol.gearshape'))
+                          .fontSize(16)
+                          .fontColor([$r('app.color.text_primary')])
+                          .symbolEffect(new BounceSymbolEffect(EffectScope.WHOLE, EffectDirection.UP), this.gearIconTick)
+                      }
+                      .width(34).height(34)
+                      .justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
+                      .backgroundColor($r('app.color.glass_bg_elevated'))
+                      .border({ width: 1, color: $r('app.color.glass_border') })
+                      .borderRadius(17)
+                      .visualEffect(
+                        new hdsEffect.HdsEffectBuilder()
+                          .pointLight({
+                            sourceType: hdsEffect.PointLightSourceType.NONE,
+                            illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER
+                          })
+                          .buildEffect()
+                      )
 
-            Blank()
-
-            if (this.multiSelectMode) {
-              Text('全选未下')
-                .fontSize(12)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.accent_color'))
-                .padding({ left: 11, right: 11, top: 7, bottom: 7 })
-                .backgroundColor($r('app.color.dashboard_surface_info'))
-                .borderRadius(999)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-                .onClick(() => {
-                  this.selectAllUnpushedArticles();
-                })
-
-              Text('取消')
-                .fontSize(12)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.text_secondary'))
-                .padding({ left: 11, right: 11, top: 7, bottom: 7 })
-                .backgroundColor($r('app.color.glass_bg_elevated'))
-                .border({ width: 1, color: $r('app.color.glass_border') })
-                .borderRadius(999)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-                .onClick(() => {
-                  this.triggerHaptic();
-                  this.exitMultiSelect();
-                })
-            } else {
-              if (this.serverPrefs !== null) {
-                Stack({ alignContent: Alignment.TopEnd }) {
-                  Row() {
-                    SymbolGlyph($r('sys.symbol.gearshape'))
-                      .fontSize(16)
-                      .fontColor([$r('app.color.text_primary')])
-                      .symbolEffect(new BounceSymbolEffect(EffectScope.WHOLE, EffectDirection.UP), this.gearIconTick)
+                      Row()
+                        .width(8).height(8).borderRadius(4)
+                        .backgroundColor(this.isRssEngineReady() ? $r('app.color.success_color') : $r('app.color.error_color'))
+                        .border({ width: 1.5, color: $r('app.color.card_background') })
+                    }
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
+                    .onClick(() => {
+                      this.gearIconTick += 1;
+                      this.openRssEngineSheet();
+                    })
                   }
-                  .width(34).height(34)
-                  .justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
-                  .backgroundColor($r('app.color.glass_bg_elevated'))
-                  .border({ width: 1, color: $r('app.color.glass_border') })
-                  .borderRadius(17)
+
+                  Row({ space: 5 }) {
+                    SymbolGlyph($r('sys.symbol.plus'))
+                      .fontSize(13)
+                      .fontColor([$r('app.color.tab_active_fg')])
+                      .symbolEffect(new BounceSymbolEffect(EffectScope.WHOLE, EffectDirection.UP), this.addBtnIconTick)
+                    Text(this.activeTab === 0 ? '添加订阅' : '新建规则')
+                      .fontSize(12)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor($r('app.color.tab_active_fg'))
+                  }
+                  .height(34)
+                  .padding({ left: 13, right: 14 })
+                  .backgroundColor($r('app.color.accent_color'))
+                  .borderRadius(999)
+                  .shadow({ radius: 10, color: '#330A59F7', offsetY: 3 })
                   .visualEffect(
                     new hdsEffect.HdsEffectBuilder()
                       .pointLight({
                         sourceType: hdsEffect.PointLightSourceType.NONE,
-                        illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER
+                        illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER_CONTENT
                       })
                       .buildEffect()
                   )
-
-                  Row()
-                    .width(8).height(8).borderRadius(4)
-                    .backgroundColor(this.isRssEngineReady() ? $r('app.color.success_color') : $r('app.color.error_color'))
-                    .border({ width: 1.5, color: $r('app.color.card_background') })
-                }
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
-                .onClick(() => {
-                  this.gearIconTick += 1;
-                  this.openRssEngineSheet();
-                })
-              }
-
-              Row({ space: 5 }) {
-                SymbolGlyph($r('sys.symbol.plus'))
-                  .fontSize(13)
-                  .fontColor([$r('app.color.tab_active_fg')])
-                  .symbolEffect(new BounceSymbolEffect(EffectScope.WHOLE, EffectDirection.UP), this.addBtnIconTick)
-                Text(this.activeTab === 0 ? '添加订阅' : '新建规则')
-                  .fontSize(12)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('app.color.tab_active_fg'))
-              }
-              .height(34)
-              .padding({ left: 13, right: 14 })
-              .backgroundColor($r('app.color.accent_color'))
-              .borderRadius(999)
-              .shadow({ radius: 10, color: '#330A59F7', offsetY: 3 })
-              .visualEffect(
-                new hdsEffect.HdsEffectBuilder()
-                  .pointLight({
-                    sourceType: hdsEffect.PointLightSourceType.NONE,
-                    illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER_CONTENT
+                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+                  .onClick(() => {
+                    this.triggerHaptic();
+                    this.addBtnIconTick += 1;
+                    if (this.activeTab === 0) {
+                      this.showAddFeedSheet = true;
+                    } else {
+                      this.openNewRuleSheet();
+                    }
                   })
-                  .buildEffect()
-              )
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
-              .onClick(() => {
-                this.triggerHaptic();
-                this.addBtnIconTick += 1;
-                if (this.activeTab === 0) {
-                  this.showAddFeedSheet = true;
-                } else {
-                  this.openNewRuleSheet();
                 }
-              })
+              }
             }
           }
           .width('100%')
@@ -948,69 +899,23 @@ export struct RssPage {
           .translate({ y: this.headerOffsetY })
 
           // Physical spring-gliding segmented tab switcher
-          Stack({ alignContent: Alignment.Start }) {
-            if (this.tabBarWidth > 0) {
-              Row()
-                .width((this.tabBarWidth - 8) / 2)
-                .height(34)
-                .borderRadius(11)
-                .backgroundColor($r('app.color.card_background'))
-                .shadow({ radius: 8, color: '#1A0F1729', offsetY: 2 })
-                .translate({ x: this.activeTab === 0 ? 0 : (this.tabBarWidth - 8) / 2 })
-                .animation({ curve: curves.springMotion(0.32, 0.82) })
-            }
-
-            Row() {
-              Row({ space: 5 }) {
-                SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right'))
-                  .fontSize(13)
-                  .fontColor([this.activeTab === 0 ? $r('app.color.accent_color') : $r('app.color.text_secondary')])
-                Text(`订阅源 (${this.feeds.length})`)
-                  .fontSize(12)
-                  .fontWeight(this.activeTab === 0 ? FontWeight.Bold : FontWeight.Medium)
-                  .fontColor(this.activeTab === 0 ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
-              }
-              .layoutWeight(1).height(34).justifyContent(FlexAlign.Center).borderRadius(11)
-              .onClick(() => {
-                if (this.activeTab !== 0) {
-                  this.triggerHaptic();
-                  this.activeTab = 0;
-                }
-              })
-
-              Row({ space: 5 }) {
-                SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
-                  .fontSize(13)
-                  .fontColor([this.activeTab === 1 ? $r('app.color.accent_color') : $r('app.color.text_secondary')])
-                Text(`自动规则 (${this.rules.length})`)
-                  .fontSize(12)
-                  .fontWeight(this.activeTab === 1 ? FontWeight.Bold : FontWeight.Medium)
-                  .fontColor(this.activeTab === 1 ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
-              }
-              .layoutWeight(1).height(34).justifyContent(FlexAlign.Center).borderRadius(11)
-              .onClick(() => {
-                if (this.activeTab !== 1) {
-                  this.triggerHaptic();
+          Row() {
+            TpSegmentedControl({
+              items: [`订阅源 (${this.feeds.length})`, `自动规则 (${this.rules.length})`],
+              icons: [$r('sys.symbol.dot_radiowaves_left_and_right'), $r('sys.symbol.slider_horizontal_2')],
+              selectedIndex: this.activeTab,
+              controlHeight: 42,
+              fontSize: 12,
+              onSelect: (idx: number) => {
+                if (idx === 1) {
                   this.exitMultiSelect();
                   this.showBackToTop = false;
-                  this.activeTab = 1;
                 }
-              })
-            }
-            .width('100%')
+                this.activeTab = idx;
+              }
+            })
           }
           .width('100%')
-          .height(42)
-          .padding(4)
-          .borderRadius(15)
-          .backgroundColor($r('app.color.glass_bg_chip'))
-          .border({ width: 1, color: $r('app.color.glass_border') })
-          .onAreaChange((_oldVal: Area, newVal: Area) => {
-            const w: number = Number(newVal.width);
-            if (w > 0) {
-              this.tabBarWidth = w;
-            }
-          })
           .opacity(this.tabOpacity)
           .translate({ y: this.tabOffsetY })
 
@@ -1037,59 +942,23 @@ export struct RssPage {
         .animation({ duration: 220, curve: Curve.EaseOut })
 
         // Floating back-to-top frosted glass button
-        if (this.showBackToTop && !this.multiSelectMode && !this.hasAnyModalOpen()) {
-          Row() {
-            Row() {
-              SymbolGlyph($r('sys.symbol.chevron_up'))
-                .fontSize(18)
-                .fontColor([$r('app.color.text_primary')])
-                .symbolEffect(new BounceSymbolEffect(EffectScope.WHOLE, EffectDirection.UP), this.backTopIconTick)
-            }
-            .width(44)
-            .height(44)
-            .borderRadius(22)
-            .justifyContent(FlexAlign.Center)
-            .alignItems(VerticalAlign.Center)
-            .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, {
-              colorMode: ThemeColorMode.SYSTEM,
-              adaptiveColor: AdaptiveColor.DEFAULT,
-              scale: 1.0
-            })
-            .backgroundColor($r('app.color.glass_bg_elevated'))
-            .border({ width: 1, color: $r('app.color.glass_border') })
-            .shadow({ radius: 18, color: '#240F1729', offsetY: 6 })
-            .visualEffect(
-              new hdsEffect.HdsEffectBuilder()
-                .pointLight({
-                  sourceType: hdsEffect.PointLightSourceType.NONE,
-                  illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER_CONTENT
-                })
-                .buildEffect()
-            )
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
-            .onClick(() => {
-              this.triggerHaptic('haptic.effect.soft');
-              this.backTopIconTick += 1;
+        Row() {
+          TpFloatingBackTop({
+            visible: this.showBackToTop && !this.multiSelectMode && !this.hasAnyModalOpen(),
+            bottomOffset: 28,
+            rightOffset: 20,
+            onBackTop: () => {
               if (this.activeTab === 0) {
                 this.feedListScroller.scrollToIndex(0, true);
               } else {
                 this.ruleListScroller.scrollToIndex(0, true);
               }
-            })
-          }
-          .width('100%')
-          .justifyContent(FlexAlign.End)
-          .padding({ right: 20, bottom: 28 })
-          .hitTestBehavior(HitTestMode.Transparent)
-          .transition(
-            TransitionEffect.asymmetric(
-              TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.75, y: 0.75 }))
-                .animation({ curve: curves.springMotion(0.32, 0.82) }),
-              TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.75, y: 0.75 }))
-                .animation({ duration: 160, curve: Curve.EaseIn })
-            )
-          )
+            }
+          })
         }
+        .width('100%')
+        .justifyContent(FlexAlign.End)
+        .hitTestBehavior(HitTestMode.Transparent)
 
         // Floating glass batch-push capsule in multi-select mode
         if (this.multiSelectMode && !this.hasAnyModalOpen()) {
@@ -1146,41 +1015,8 @@ export struct RssPage {
         }
 
         // Lightweight floating glass toast
-        if (this.actionMessage.length > 0 && !this.hasAnyModalOpen()) {
-          Row({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.info_circle_fill'))
-              .fontSize(14)
-              .fontColor([$r('app.color.accent_color')])
-            Text(this.actionMessage)
-              .fontSize(12)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.text_primary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .constraintSize({ maxWidth: 260 })
-          }
-          .padding({ left: 14, right: 16, top: 10, bottom: 10 })
-          .backgroundBlurStyle(BlurStyle.COMPONENT_ULTRA_THIN, {
-            colorMode: ThemeColorMode.SYSTEM,
-            adaptiveColor: AdaptiveColor.DEFAULT,
-            scale: 1.0
-          })
-          .backgroundColor($r('app.color.glass_bg_elevated'))
-          .border({ width: 1, color: $r('app.color.glass_border') })
-          .borderRadius(999)
-          .shadow({ radius: 16, color: '#1F0F1729', offsetY: 6 })
-          .margin({ bottom: 26 })
-          .transition(
-            TransitionEffect.asymmetric(
-              TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 20 }))
-                .animation({ curve: curves.springMotion(0.35, 0.85) }),
-              TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 12 }))
-                .animation({ duration: 180, curve: Curve.EaseIn })
-            )
-          )
-          .onClick(() => {
-            this.actionMessage = '';
-          })
+        if (!this.hasAnyModalOpen()) {
+          TpToastBanner({ message: this.actionMessage, bottomOffset: 26 })
         }
 
         // Modals
@@ -1367,37 +1203,15 @@ export struct RssPage {
         }
       } else if (this.getCurrentFeed() === null) {
         ListItem() {
-          Column({ space: 10 }) {
-            Row() {
-              SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right'))
-                .fontSize(26)
-                .fontColor([$r('app.color.accent_color')])
+          TpEmptyCard({
+            icon: $r('sys.symbol.dot_radiowaves_left_and_right'),
+            title: '暂无 RSS 订阅源',
+            subtitle: '添加动漫、剧集或 PT 站点的 RSS 链接，随时一键推送或配合规则自动追更',
+            actionLabel: '+ 添加第一个订阅源',
+            onAction: () => {
+              this.showAddFeedSheet = true;
             }
-            .width(56).height(56).borderRadius(28)
-            .backgroundColor($r('app.color.dashboard_surface_info'))
-            .justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
-
-            Text('暂无 RSS 订阅源')
-              .fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
-            Text('添加动漫、剧集或 PT 站点的 RSS 链接，随时一键推送或配合规则自动追更')
-              .fontSize(12).fontColor($r('app.color.text_secondary')).textAlign(TextAlign.Center)
-            Button('+ 添加第一个订阅源')
-              .height(40).fontSize(13).fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.tab_active_fg'))
-              .backgroundColor($r('app.color.accent_color'))
-              .borderRadius(999)
-              .padding({ left: 18, right: 18 })
-              .margin({ top: 4 })
-              .onClick(() => {
-                this.triggerHaptic();
-                this.showAddFeedSheet = true;
-              })
-          }
-          .width('100%').padding(28)
-          .backgroundColor($r('app.color.card_background'))
-          .border({ width: 1, color: $r('app.color.dashboard_border') })
-          .borderRadius(22)
-          .alignItems(HorizontalAlign.Center)
+          })
         }
       } else {
         // Decluttered inline search + filter bar (embeds article count, pull-to-refresh handles refresh)
@@ -1702,37 +1516,15 @@ export struct RssPage {
         }
       } else if (this.rules.length === 0) {
         ListItem() {
-          Column({ space: 10 }) {
-            Row() {
-              SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
-                .fontSize(26)
-                .fontColor([$r('app.color.accent_color')])
+          TpEmptyCard({
+            icon: $r('sys.symbol.slider_horizontal_2'),
+            title: '暂无自动下载规则',
+            subtitle: '支持关键词正则匹配、剧集智能过滤、自动分类与指定保存路径',
+            actionLabel: '+ 新建第一条规则',
+            onAction: () => {
+              this.openNewRuleSheet();
             }
-            .width(56).height(56).borderRadius(28)
-            .backgroundColor($r('app.color.dashboard_surface_info'))
-            .justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
-
-            Text('暂无自动下载规则')
-              .fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
-            Text('支持关键词正则匹配、剧集智能过滤、自动分类与指定保存路径')
-              .fontSize(12).fontColor($r('app.color.text_secondary')).textAlign(TextAlign.Center)
-            Button('+ 新建第一条规则')
-              .height(40).fontSize(13).fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.tab_active_fg'))
-              .backgroundColor($r('app.color.accent_color'))
-              .borderRadius(999)
-              .padding({ left: 18, right: 18 })
-              .margin({ top: 4 })
-              .onClick(() => {
-                this.triggerHaptic();
-                this.openNewRuleSheet();
-              })
-          }
-          .width('100%').padding(28)
-          .backgroundColor($r('app.color.card_background'))
-          .border({ width: 1, color: $r('app.color.dashboard_border') })
-          .borderRadius(22)
-          .alignItems(HorizontalAlign.Center)
+          })
         }
       } else {
         ForEach(this.rules, (rule: RssRule) => {
@@ -1868,22 +1660,13 @@ export struct RssPage {
       }
       .width('100%').alignItems(HorizontalAlign.Center)
 
-      Row({ space: 10 }) {
-        Button('取消')
-          .layoutWeight(1).height(44).fontSize(14).fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary'))
-          .backgroundColor($r('app.color.modal_input_bg'))
-          .border({ width: 1, color: $r('app.color.dashboard_border') })
-          .borderRadius(999)
-          .onClick(() => { this.pendingDeleteFeed = null; })
-        Button('删除')
-          .layoutWeight(1).height(44).fontSize(14).fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.tab_active_fg'))
-          .backgroundColor($r('app.color.error_color'))
-          .borderRadius(999)
-          .onClick(() => { this.confirmDeleteFeed(); })
-      }
-      .width('100%').margin({ top: 4 })
+      TpDialogActions({
+        cancelLabel: '取消',
+        confirmLabel: '删除',
+        isDanger: true,
+        onCancel: () => { this.pendingDeleteFeed = null; },
+        onConfirm: () => { this.confirmDeleteFeed(); }
+      })
     }
   }
 
@@ -1905,22 +1688,13 @@ export struct RssPage {
       }
       .width('100%').alignItems(HorizontalAlign.Center)
 
-      Row({ space: 10 }) {
-        Button('取消')
-          .layoutWeight(1).height(44).fontSize(14).fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary'))
-          .backgroundColor($r('app.color.modal_input_bg'))
-          .border({ width: 1, color: $r('app.color.dashboard_border') })
-          .borderRadius(999)
-          .onClick(() => { this.pendingDeleteRule = null; })
-        Button('删除')
-          .layoutWeight(1).height(44).fontSize(14).fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.tab_active_fg'))
-          .backgroundColor($r('app.color.error_color'))
-          .borderRadius(999)
-          .onClick(() => { this.confirmDeleteRule(); })
-      }
-      .width('100%').margin({ top: 4 })
+      TpDialogActions({
+        cancelLabel: '取消',
+        confirmLabel: '删除',
+        isDanger: true,
+        onCancel: () => { this.pendingDeleteRule = null; },
+        onConfirm: () => { this.confirmDeleteRule(); }
+      })
     }
   }
 
@@ -1961,14 +1735,18 @@ export struct RssPage {
             })
         }.width('100%')
 
-        TextInput({ placeholder: 'RSS 订阅地址 (https://...)', text: this.feedUrlInput })
-          .height(46).fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_hint'))
-          .backgroundColor($r('app.color.modal_input_bg')).border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(14)
-          .onChange((v: string) => { this.feedUrlInput = v; })
-        TextInput({ placeholder: '显示名称（可选）', text: this.feedNameInput })
-          .height(46).fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_hint'))
-          .backgroundColor($r('app.color.modal_input_bg')).border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(14)
-          .onChange((v: string) => { this.feedNameInput = v; })
+        TpFormField({
+          placeholder: 'RSS 订阅地址 (https://...)',
+          value: this.feedUrlInput,
+          inputHeight: 46,
+          onValueChange: (v: string) => { this.feedUrlInput = v; }
+        })
+        TpFormField({
+          placeholder: '显示名称（可选）',
+          value: this.feedNameInput,
+          inputHeight: 46,
+          onValueChange: (v: string) => { this.feedNameInput = v; }
+        })
 
         // Quick preset feed chip
         Row({ space: 6 }) {

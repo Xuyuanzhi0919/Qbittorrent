@@ -37,6 +37,15 @@ export default class EntryAbility extends UIAbility {
       AppStorage.setOrCreate('incomingUriToken', nextToken);
       hilog.info(DOMAIN, TAG, 'Incoming Want URI captured');
     }
+    if (want.parameters !== undefined && typeof want.parameters['targetPage'] === 'string') {
+      const targetPage: string = (want.parameters['targetPage'] as string).trim();
+      if (targetPage.length > 0) {
+        AppStorage.setOrCreate('pendingWidgetTargetPage', targetPage);
+        const prevW: Object | undefined = AppStorage.get('widgetNavToken');
+        const nextW: number = typeof prevW === 'number' ? prevW + 1 : 1;
+        AppStorage.setOrCreate('widgetNavToken', nextW);
+      }
+    }
   }
 
   onDestroy(): void {
@@ -73,11 +82,15 @@ export default class EntryAbility extends UIAbility {
 
   onForeground(): void {
     AppStorage.setOrCreate('isAppForeground', true);
+    const prev: Object | undefined = AppStorage.get('foregroundResumeToken');
+    const nextToken: number = typeof prev === 'number' ? prev + 1 : 1;
+    AppStorage.setOrCreate('foregroundResumeToken', nextToken);
     hilog.info(DOMAIN, TAG, 'Ability onForeground');
   }
 
   onBackground(): void {
     AppStorage.setOrCreate('isAppForeground', false);
+    AppStorage.setOrCreate('lastBackgroundTime', Date.now());
     hilog.info(DOMAIN, TAG, 'Ability onBackground');
   }
 

@@ -11,7 +11,8 @@ import { SearchPage } from './SearchPage';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppConstants } from '../common/constants/AppConstants';
 import { PreferencesStore } from '../store/PreferencesStore';
-import { window } from '@kit.ArkUI';
+import { AppLockService } from '../service/AppLockService';
+import { curves, window } from '@kit.ArkUI';
 import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
 import { vibrator } from '@kit.SensorServiceKit';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -63,6 +64,11 @@ struct Index {
   @StorageLink('isConnected') @Watch('onConnectedChanged') isConnected: boolean = false;
   @StorageLink('showRootTabBar') showRootTabBar: boolean = true;
   @StorageLink('incomingUriToken') @Watch('onIncomingUriReceived') incomingUriToken: number = 0;
+  @StorageLink('widgetNavToken') @Watch('onWidgetNavReceived') widgetNavToken: number = 0;
+  @StorageLink('foregroundResumeToken') @Watch('onForegroundResumed') foregroundResumeToken: number = 0;
+  @StorageLink('appLockEnabled') appLockEnabled: boolean = false;
+  @State isAppLocked: boolean = false;
+  @State isAuthenticatingLock: boolean = false;
   @State isLoading: boolean = true;
   @State bottomAvoidHeight: number = 0;
   private tabsController: HdsTabsController = new HdsTabsController();
@@ -78,6 +84,11 @@ struct Index {
     AppStorage.setOrCreate('pollingInterval', AppConstants.DEFAULT_POLLING_INTERVAL);
     AppStorage.setOrCreate('pendingIncomingUri', '');
     AppStorage.setOrCreate('incomingUriToken', 0);
+    AppStorage.setOrCreate('pendingWidgetTargetPage', '');
+    AppStorage.setOrCreate('widgetNavToken', 0);
+    AppStorage.setOrCreate('lastBackgroundTime', 0);
+    AppStorage.setOrCreate('foregroundResumeToken', 0);
+    AppStorage.setOrCreate('appLockEnabled', false);
     AppService.setNavPathStack(this.navPathStack);
     this.getBottomAvoidArea();
     this.initApp();
@@ -110,6 +121,11 @@ struct Index {
   private async initApp(): Promise<void> {
     const savedInterval: number = await PreferencesStore.getInstance().loadPollingInterval();
     AppStorage.setOrCreate('pollingInterval', savedInterval);
+    const lockEnabled: boolean = await PreferencesStore.getInstance().loadAppLockEnabled();
+    this.appLockEnabled = lockEnabled;
+    if (lockEnabled) {
+      this.isAppLocked = true;
+    }
     const connectionManager = AppService.getConnectionManager();
     const hasConfig: boolean = await connectionManager.loadSavedConfig();
     if (hasConfig) {
@@ -120,7 +136,55 @@ struct Index {
       this.isConnected = connected;
     }
     this.isLoading = false;
-    this.openAddTorrentIfIncomingUri();
+    if (this.isAppLocked) {
+      this.triggerUnlockAuth();
+    } else {
+      this.openAddTorrentIfIncomingUri();
+      this.openWidgetTargetIfPending();
+    }
+  }
+
+  private onForegroundResumed(): void {
+    if (!this.appLockEnabled || this.isAppLocked) {
+      return;
+    }
+    const rawBgTime: Object | undefined = AppStorage.get('lastBackgroundTime');
+    const bgTime: number = typeof rawBgTime === 'number' ? rawBgTime : 0;
+    if (AppLockService.shouldLockOnResume(this.appLockEnabled, bgTime)) {
+      this.isAppLocked = true;
+      this.triggerUnlockAuth();
+    }
+  }
+
+  private async triggerUnlockAuth(): Promise<void> {
+    if (this.isAuthenticatingLock) {
+      return;
+    }
+    this.isAuthenticatingLock = true;
+    const passed: boolean = await AppLockService.authenticate('验证身份以解锁 TorrentPilot');
+    this.isAuthenticatingLock = false;
+    if (passed) {
+      this.getUIContext().animateTo({ curve: curves.springMotion(0.36, 0.86) }, () => {
+        this.isAppLocked = false;
+      });
+      this.openAddTorrentIfIncomingUri();
+      this.openWidgetTargetIfPending();
+    }
+  }
+
+  private onWidgetNavReceived(): void {
+    this.openWidgetTargetIfPending();
+  }
+
+  private openWidgetTargetIfPending(): void {
+    if (this.isLoading || !this.isConnected || this.isAppLocked) {
+      return;
+    }
+    const raw: Object | undefined = AppStorage.get('pendingWidgetTargetPage');
+    if (typeof raw === 'string' && raw.length > 0) {
+      AppStorage.setOrCreate('pendingWidgetTargetPage', '');
+      AppService.pushPage(raw);
+    }
   }
 
   private onIncomingUriReceived(): void {
@@ -184,7 +248,8 @@ struct Index {
   }
 
   build() {
-    Navigation(this.navPathStack) {
+    Stack() {
+      Navigation(this.navPathStack) {
       if (this.isLoading) {
         Column() {
           Column({ space: 16 }) {
@@ -249,8 +314,66 @@ struct Index {
     .navDestination(this.navDestinationBuilder)
     .titleMode(NavigationTitleMode.Mini)
     .backgroundColor($r('app.color.page_background'))
-    .hideTitleBar(true)
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+      .hideTitleBar(true)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+      .width('100%')
+      .height('100%')
+      .blur(this.isAppLocked ? 24 : 0)
+
+      if (this.isAppLocked) {
+        Column({ space: 18 }) {
+          Row() {
+            SymbolGlyph($r('sys.symbol.lock_fill'))
+              .fontSize(32)
+              .fontColor([$r('app.color.accent_color')])
+          }
+          .width(76)
+          .height(76)
+          .borderRadius(38)
+          .backgroundColor($r('app.color.dashboard_surface_info'))
+          .border({ width: 1, color: $r('app.color.glass_border') })
+          .justifyContent(FlexAlign.Center)
+          .alignItems(VerticalAlign.Center)
+          .shadow({ radius: 22, color: '#2E0A59F7', offsetY: 6 })
+
+          Column({ space: 6 }) {
+            Text('TorrentPilot 已锁定')
+              .fontSize(20)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('app.color.text_primary'))
+            Text('请通过指纹、人脸或锁屏密码验证身份')
+              .fontSize(13)
+              .fontColor($r('app.color.text_secondary'))
+          }
+          .alignItems(HorizontalAlign.Center)
+
+          Button(this.isAuthenticatingLock ? '正在验证…' : '立即解锁')
+            .height(46)
+            .padding({ left: 32, right: 32 })
+            .fontSize(15)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.tab_active_fg'))
+            .backgroundColor($r('app.color.accent_color'))
+            .borderRadius(999)
+            .shadow({ radius: 16, color: '#380A59F7', offsetY: 6 })
+            .enabled(!this.isAuthenticatingLock)
+            .onClick(() => {
+              this.triggerUnlockAuth();
+            })
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK, {
+          colorMode: ThemeColorMode.SYSTEM,
+          adaptiveColor: AdaptiveColor.DEFAULT,
+          scale: 1.0
+        })
+        .backgroundColor($r('app.color.modal_surface_bg'))
+        .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
+      }
+    }
     .width('100%')
     .height('100%')
   }

@@ -32,6 +32,23 @@ struct TorrentPilotCard {
           .backgroundColor('#EBF3FF')
           .borderRadius(999)
 
+        Text('+ 添加')
+          .fontSize(10)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#FFFFFF')
+          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+          .backgroundColor('#0A59F7')
+          .borderRadius(999)
+          .onClick(() => {
+            postCardAction(this, {
+              action: 'router',
+              abilityName: 'EntryAbility',
+              params: {
+                targetPage: 'AddTorrent'
+              }
+            });
+          })
+
         Text('↻')
           .fontSize(13)
           .fontWeight(FontWeight.Bold)

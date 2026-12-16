@@ -1,8 +1,5 @@
 import { curves } from '@kit.ArkUI';
 import { hdsEffect } from '@kit.UIDesignKit';
-import { vibrator } from '@kit.SensorServiceKit';
-import { BusinessError } from '@kit.BasicServicesKit';
-import { PageHeading } from '../components/PageHeading';
 import { ProgressBar } from '../components/ProgressBar';
 import { TorrentBadge } from '../components/TorrentListItem';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -16,7 +13,7 @@ import { TorrentPeersSync } from '../model/TorrentPeersSync';
 import { FormatUtils } from '../common/utils/FormatUtils';
 import { AppConstants } from '../common/constants/AppConstants';
 import { AppService } from './Index';
-import { FloatingBottomSheet, CenterAlertDialog } from '../components/ModalContainer';
+import { FloatingBottomSheet, CenterAlertDialog, TpAuroraBackdrop, TpTopBar, TpEmptyCard, TpHaptics } from '../ui';
 
 @Component
 export struct TorrentDetailPage {
@@ -84,17 +81,8 @@ export struct TorrentDetailPage {
     this.ambientBreath = true;
   }
 
-  private triggerHaptic(effectId: string = 'haptic.effect.soft'): void {
-    try {
-      vibrator.startVibration(
-        { type: 'preset', effectId: effectId, count: 1 },
-        { usage: 'touch' }
-      ).catch((_err: BusinessError) => {
-        // Ignore on unsupported devices
-      });
-    } catch (_err) {
-      // Ignore
-    }
+  private triggerHaptic(_effectId: string = 'haptic.effect.soft'): void {
+    TpHaptics.light();
   }
 
   aboutToDisappear(): void {
@@ -686,46 +674,10 @@ export struct TorrentDetailPage {
     return `${dlText}  ${ulText}`;
   }
 
-  @Builder
-  private ambientPageBackground() {
-    Stack() {
-      Column()
-        .width('100%')
-        .height('100%')
-        .linearGradient({
-          angle: 165,
-          colors: [
-            [$r('app.color.page_gradient_top'), 0],
-            [$r('app.color.page_gradient_mid'), 0.24],
-            [$r('app.color.page_background'), 0.65]
-          ]
-        })
-
-      Row()
-        .width(240)
-        .height(240)
-        .borderRadius(120)
-        .backgroundColor($r('app.color.login_decor_primary'))
-        .opacity(this.ambientBreath ? 0.50 : 0.26)
-        .scale({ x: this.ambientBreath ? 1.10 : 0.94, y: this.ambientBreath ? 1.10 : 0.94 })
-        .blur(74)
-        .position({ x: '50%', y: -65 })
-        .animation({
-          duration: 4400,
-          curve: Curve.EaseInOut,
-          iterations: -1,
-          playMode: PlayMode.Alternate
-        })
-    }
-    .width('100%')
-    .height('100%')
-    .hitTestBehavior(HitTestMode.None)
-  }
-
   build() {
     NavDestination() {
       Stack({ alignContent: Alignment.Bottom }) {
-        this.ambientPageBackground()
+        TpAuroraBackdrop()
 
         Column({ space: 12 }) {
           if (this.actionMessage.length > 0) {
@@ -841,9 +793,12 @@ export struct TorrentDetailPage {
 
   @Builder
   headerSection() {
-    Row() {
-      PageHeading({ title: '任务详情', onBack: () => { this.pathStack.pop(); } })
-      Blank()
+    TpTopBar({
+      title: '任务详情',
+      onBack: () => {
+        this.pathStack.pop();
+      }
+    }) {
       Row({ space: 5 }) {
         Image($r('app.media.tp_announce')).width(13).height(13)
         Text('汇报').fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
@@ -856,7 +811,6 @@ export struct TorrentDetailPage {
         this.handleReannounce();
       })
     }
-    .width('100%')
   }
 
   @Builder
@@ -1402,24 +1356,11 @@ export struct TorrentDetailPage {
 
   @Builder
   emptyStateCard(message: string) {
-    Column({ space: 8 }) {
-      Text(message)
-        .fontSize(14)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.text_primary'))
-      Text('当前任务没有返回可展示的数据。')
-        .fontSize(12)
-        .fontColor($r('app.color.text_secondary'))
-    }
-    .width('100%')
-    .padding(14)
-    .backgroundColor($r('app.color.glass_bg_elevated'))
-    .border({
-      width: 1,
-      color: $r('app.color.dashboard_border')
+    TpEmptyCard({
+      icon: $r('sys.symbol.doc_text'),
+      title: message,
+      subtitle: '当前任务没有返回可展示的数据。'
     })
-    .borderRadius(20)
-    .alignItems(HorizontalAlign.Start)
   }
 
   @Builder

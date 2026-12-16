@@ -3,6 +3,7 @@ import { Context } from '@kit.AbilityKit';
 import { AppConstants } from '../common/constants/AppConstants';
 import { ServerConfig } from '../model/ServerConfig';
 import { DownloadTemplate } from '../model/DownloadTemplate';
+import { DownloadHistoryRecord } from '../model/DownloadHistoryRecord';
 import { Logger } from '../common/utils/Logger';
 
 export class PreferencesStore {
@@ -392,6 +393,112 @@ export class PreferencesStore {
       await this.prefs.flush();
     } catch (err) {
       Logger.error('Failed to save pushed_download_keys: ' + JSON.stringify(err));
+    }
+  }
+
+  async saveAppLockEnabled(enabled: boolean): Promise<void> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return;
+    }
+    try {
+      await this.prefs.put('app_lock_enabled', enabled);
+      await this.prefs.flush();
+    } catch (err) {
+      Logger.error('Failed to save app_lock_enabled: ' + JSON.stringify(err));
+    }
+  }
+
+  async loadAppLockEnabled(): Promise<boolean> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return false;
+    }
+    try {
+      return await this.prefs.get('app_lock_enabled', false) as boolean;
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  async loadDownloadHistory(): Promise<DownloadHistoryRecord[]> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return [];
+    }
+    try {
+      const raw: string = await this.prefs.get('download_history_records', '') as string;
+      if (raw.length === 0) {
+        return [];
+      }
+      const parsed: Object[] = JSON.parse(raw) as Object[];
+      const records: DownloadHistoryRecord[] = [];
+      for (const item of parsed) {
+        if (item !== null && item !== undefined && typeof item === 'object') {
+          const rec: DownloadHistoryRecord = DownloadHistoryRecord.fromJson(item as Record<string, Object>);
+          if (rec.key.length > 0 || rec.title.length > 0) {
+            records.push(rec);
+          }
+        }
+      }
+      return records;
+    } catch (_err) {
+      return [];
+    }
+  }
+
+  async appendDownloadHistory(record: DownloadHistoryRecord): Promise<void> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return;
+    }
+    const existing: DownloadHistoryRecord[] = await this.loadDownloadHistory();
+    const filtered: DownloadHistoryRecord[] = existing.filter((r: DownloadHistoryRecord) => r.key !== record.key);
+    filtered.unshift(record);
+    const trimmed: DownloadHistoryRecord[] = filtered.length > 300 ? filtered.slice(0, 300) : filtered;
+    await this.saveDownloadHistoryList(trimmed);
+  }
+
+  async removeDownloadHistory(record: DownloadHistoryRecord): Promise<void> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return;
+    }
+    const existing: DownloadHistoryRecord[] = await this.loadDownloadHistory();
+    const nextHistory: DownloadHistoryRecord[] = existing.filter((r: DownloadHistoryRecord) => r.key !== record.key);
+    await this.saveDownloadHistoryList(nextHistory);
+
+    const existingKeys: string[] = await this.loadPushedDownloadKeys();
+    const nextKeys: string[] = existingKeys.filter((k: string) =>
+      k !== record.key &&
+      (record.hash.length === 0 || k !== record.hash) &&
+      (record.url.length === 0 || k !== record.url)
+    );
+    await this.savePushedDownloadKeys(nextKeys);
+  }
+
+  async clearDownloadHistory(): Promise<void> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return;
+    }
+    await this.saveDownloadHistoryList([]);
+    await this.savePushedDownloadKeys([]);
+  }
+
+  private async saveDownloadHistoryList(list: DownloadHistoryRecord[]): Promise<void> {
+    if (this.prefs === null) {
+      return;
+    }
+    try {
+      const serialized: Record<string, Object>[] = [];
+      for (const item of list) {
+        serialized.push(item.toJson());
+      }
+      await this.prefs.put('download_history_records', JSON.stringify(serialized));
+      await this.prefs.flush();
+    } catch (err) {
+      Logger.error('Failed to save download_history_records: ' + JSON.stringify(err));
     }
   }
 }

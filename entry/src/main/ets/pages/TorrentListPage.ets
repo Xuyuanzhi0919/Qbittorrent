@@ -1,14 +1,12 @@
 import { curves } from '@kit.ArkUI';
 import { hdsEffect } from '@kit.UIDesignKit';
-import { vibrator } from '@kit.SensorServiceKit';
-import { BusinessError } from '@kit.BasicServicesKit';
 import { FormatUtils } from '../common/utils/FormatUtils';
 import { QbittorrentService } from '../service/QbittorrentService';
 import { TorrentInfo } from '../model/TorrentInfo';
 import { TorrentListItem } from '../components/TorrentListItem';
 import { AppConstants } from '../common/constants/AppConstants';
 import { AppService } from './Index';
-import { FloatingBottomSheet } from '../components/ModalContainer';
+import { FloatingBottomSheet, TpAuroraBackdrop, TpHaptics } from '../ui';
 
 @Component
 export struct TorrentListPage {
@@ -84,16 +82,7 @@ export struct TorrentListPage {
   }
 
   private triggerHaptic(): void {
-    try {
-      vibrator.startVibration(
-        { type: 'preset', effectId: 'haptic.effect.soft', count: 1 },
-        { usage: 'touch' }
-      ).catch((_err: BusinessError) => {
-        // Ignore on unsupported hardware
-      });
-    } catch (_err) {
-      // Ignore
-    }
+    TpHaptics.light();
   }
 
   aboutToDisappear(): void {
@@ -140,10 +129,16 @@ export struct TorrentListPage {
       return;
     }
     if (this.pollingTimer === -1) {
-      const interval: number = this.pollingInterval >= 1000 ? this.pollingInterval : AppConstants.DEFAULT_POLLING_INTERVAL;
-      this.pollingTimer = setInterval(() => {
+      const isActive: boolean = this.torrents.some((t: TorrentInfo) => t.isDownloading() || t.dlspeed > 0 || t.upspeed > 0);
+      const interval: number = AppConstants.resolveEffectivePollingMs(this.pollingInterval, isActive);
+      this.pollingTimer = setTimeout(() => {
+        this.pollingTimer = -1;
         if (!this.isContextMenuOpen) {
-          this.refreshData(false);
+          this.refreshData(false).finally(() => {
+            this.startAutoRefresh();
+          });
+        } else {
+          this.startAutoRefresh();
         }
       }, interval);
     }
@@ -151,7 +146,7 @@ export struct TorrentListPage {
 
   private stopAutoRefresh(): void {
     if (this.pollingTimer !== -1) {
-      clearInterval(this.pollingTimer);
+      clearTimeout(this.pollingTimer);
       this.pollingTimer = -1;
     }
   }
@@ -737,45 +732,9 @@ export struct TorrentListPage {
     AppService.pushPage('TorrentDetail', hash);
   }
 
-  @Builder
-  private ambientPageBackground() {
-    Stack() {
-      Column()
-        .width('100%')
-        .height('100%')
-        .linearGradient({
-          angle: 165,
-          colors: [
-            [$r('app.color.page_gradient_top'), 0],
-            [$r('app.color.page_gradient_mid'), 0.24],
-            [$r('app.color.page_background'), 0.65]
-          ]
-        })
-
-      Row()
-        .width(240)
-        .height(240)
-        .borderRadius(120)
-        .backgroundColor($r('app.color.login_decor_primary'))
-        .opacity(this.ambientBreath ? 0.50 : 0.26)
-        .scale({ x: this.ambientBreath ? 1.10 : 0.94, y: this.ambientBreath ? 1.10 : 0.94 })
-        .blur(74)
-        .position({ x: '50%', y: -65 })
-        .animation({
-          duration: 4400,
-          curve: Curve.EaseInOut,
-          iterations: -1,
-          playMode: PlayMode.Alternate
-        })
-    }
-    .width('100%')
-    .height('100%')
-    .hitTestBehavior(HitTestMode.None)
-  }
-
   build() {
     Stack() {
-      this.ambientPageBackground()
+      TpAuroraBackdrop()
 
       Column({ space: 0 }) {
         Column() {

@@ -2,7 +2,6 @@ import { curves } from '@kit.ArkUI';
 import { hdsEffect, HdsNavDestination } from '@kit.UIDesignKit';
 import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
-import { vibrator } from '@kit.SensorServiceKit';
 import { picker } from '@kit.CoreFileKit';
 import fs from '@ohos.file.fs';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -11,7 +10,7 @@ import { DownloadTemplate } from '../model/DownloadTemplate';
 import { PreferencesStore } from '../store/PreferencesStore';
 import { AppConstants } from '../common/constants/AppConstants';
 import { AppService } from './Index';
-import { FloatingBottomSheet } from '../components/ModalContainer';
+import { FloatingBottomSheet, TpAuroraBackdrop, TpSheetHeader, TpFormField, TpHaptics } from '../ui';
 
 @Component
 export struct AddTorrentPage {
@@ -87,17 +86,8 @@ export struct AddTorrentPage {
     }
   }
 
-  private triggerHaptic(effectId: string = 'haptic.effect.soft'): void {
-    try {
-      vibrator.startVibration(
-        { type: 'preset', effectId: effectId, count: 1 },
-        { usage: 'touch' }
-      ).catch((_err: BusinessError) => {
-        // Ignore on unsupported hardware
-      });
-    } catch (_err) {
-      // Ignore
-    }
+  private triggerHaptic(_effectId: string = 'haptic.effect.soft'): void {
+    TpHaptics.light();
   }
 
   private applyTemplate(tpl: DownloadTemplate): void {
@@ -490,47 +480,11 @@ export struct AddTorrentPage {
     return count > 1 ? `批量添加 ${count} 个任务` : '添加任务';
   }
 
-  @Builder
-  private ambientPageBackground() {
-    Stack() {
-      Column()
-        .width('100%')
-        .height('100%')
-        .linearGradient({
-          angle: 165,
-          colors: [
-            [$r('app.color.page_gradient_top'), 0],
-            [$r('app.color.page_gradient_mid'), 0.24],
-            [$r('app.color.page_background'), 0.65]
-          ]
-        })
-
-      Row()
-        .width(240)
-        .height(240)
-        .borderRadius(120)
-        .backgroundColor($r('app.color.login_decor_primary'))
-        .opacity(this.ambientBreath ? 0.50 : 0.26)
-        .scale({ x: this.ambientBreath ? 1.10 : 0.94, y: this.ambientBreath ? 1.10 : 0.94 })
-        .blur(74)
-        .position({ x: '50%', y: -65 })
-        .animation({
-          duration: 4400,
-          curve: Curve.EaseInOut,
-          iterations: -1,
-          playMode: PlayMode.Alternate
-        })
-    }
-    .width('100%')
-    .height('100%')
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-    .hitTestBehavior(HitTestMode.None)
-  }
-
   build() {
     HdsNavDestination() {
       Stack({ alignContent: Alignment.Bottom }) {
-        this.ambientPageBackground()
+        TpAuroraBackdrop()
+          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
 
         Scroll(this.contentScroller) {
           Column({ space: 14 }) {
@@ -1160,13 +1114,17 @@ export struct AddTorrentPage {
       }
     }) {
       Column({ space: 12 }) {
-        Text('保存当前配置为模板').fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).width('100%')
-        Text('将保存当前填写的路径、分类、标签、限速、做种规则与暂停开关')
-          .fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
-        TextInput({ placeholder: '模板名称（如：4K 电影 / PT 保种）', text: this.templateNameInput })
-          .height(46).fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_hint'))
-          .backgroundColor($r('app.color.modal_input_bg')).border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(14)
-          .onChange((v: string) => { this.templateNameInput = v; })
+        TpSheetHeader({
+          title: '保存当前配置为模板',
+          subtitle: '将保存当前填写的路径、分类、标签、限速、做种规则与暂停开关',
+          onClose: () => { this.showSaveTemplateSheet = false; }
+        })
+        TpFormField({
+          placeholder: '模板名称（如：4K 电影 / PT 保种）',
+          value: this.templateNameInput,
+          inputHeight: 46,
+          onValueChange: (v: string) => { this.templateNameInput = v; }
+        })
         Button('保存模板')
           .width('100%').height(46).fontColor($r('app.color.tab_active_fg')).backgroundColor($r('app.color.accent_color')).borderRadius(999)
           .onClick(() => { this.handleSaveCurrentAsTemplate(); })
@@ -1183,14 +1141,11 @@ export struct AddTorrentPage {
       }
     }) {
       Column({ space: 12 }) {
-        Row() {
-          Text('管理下载模板').fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
-          Blank()
-          Text('完成').fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
-            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-            .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
-            .onClick(() => { this.showManageTemplatesSheet = false; })
-        }.width('100%')
+        TpSheetHeader({
+          title: '管理下载模板',
+          subtitle: `共 ${this.templates.length} 个已保存模板`,
+          onClose: () => { this.showManageTemplatesSheet = false; }
+        })
 
         ForEach(this.templates, (tpl: DownloadTemplate) => {
           Row({ space: 10 }) {
