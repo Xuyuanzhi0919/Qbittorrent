@@ -48,6 +48,10 @@ export struct TorrentListPage {
   @State isCreatingTag: boolean = false;
   @State @Watch('onAnySheetChanged') showSetTagSheet: boolean = false;
   @State isSettingTag: boolean = false;
+  @State @Watch('onAnySheetChanged') showShareLimitSheet: boolean = false;
+  @State bulkShareRatioInput: string = '-2';
+  @State bulkShareTimeInput: string = '-2';
+  @State isSavingShareLimit: boolean = false;
   private readonly hideHeaderThreshold: number = 28;
   private readonly showHeaderThreshold: number = 6;
   private hasQueuedRefresh: boolean = false;
@@ -68,7 +72,7 @@ export struct TorrentListPage {
 
   private onAnySheetChanged(): void {
     const anyOpen: boolean = this.showBulkActionSheet || this.showCategoryMgmtSheet ||
-      this.showSetCategorySheet || this.showTagMgmtSheet || this.showSetTagSheet;
+      this.showSetCategorySheet || this.showTagMgmtSheet || this.showSetTagSheet || this.showShareLimitSheet;
     AppStorage.setOrCreate('showRootTabBar', !anyOpen);
   }
 
@@ -520,6 +524,12 @@ export struct TorrentListPage {
       this.showSetTagSheet = true;
       return;
     }
+    if (action === 'setShareLimits') {
+      this.bulkShareRatioInput = '-2';
+      this.bulkShareTimeInput = '-2';
+      this.showShareLimitSheet = true;
+      return;
+    }
     this.pendingBulkAction = action;
     this.showBulkActionSheet = true;
   }
@@ -762,6 +772,9 @@ export struct TorrentListPage {
       }
       if (this.showSetTagSheet) {
         this.setTagSheet()
+      }
+      if (this.showShareLimitSheet) {
+        this.bulkShareLimitSheet()
       }
     }
     .width('100%')
@@ -1160,6 +1173,26 @@ export struct TorrentListPage {
         .borderRadius(999)
         .onClick(() => {
           this.requestBulkAction('setTag');
+        })
+
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.clock'))
+            .fontSize(14)
+            .fontColor([$r('app.color.text_primary')])
+          Text('做种')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary'))
+        }
+        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .backgroundColor($r('app.color.dashboard_surface_soft'))
+        .border({
+          width: 1,
+          color: $r('app.color.dashboard_border')
+        })
+        .borderRadius(999)
+        .onClick(() => {
+          this.requestBulkAction('setShareLimits');
         })
 
         Row({ space: 6 }) {
@@ -1876,6 +1909,106 @@ export struct TorrentListPage {
             }, (tag: string) => tag)
           }.width('100%')
         }
+      }
+      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 40 })
+      .backgroundColor($r('app.color.card_background'))
+      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
+    }
+    .width('100%').height('100%')
+  }
+
+  private async handleBulkSetShareLimits(): Promise<void> {
+    if (this.isSavingShareLimit || this.selectedHashes.length === 0) {
+      return;
+    }
+    const parsedRatio: number = parseFloat(this.bulkShareRatioInput.trim());
+    const parsedTime: number = parseInt(this.bulkShareTimeInput.trim());
+    const ratioLimit: number = isNaN(parsedRatio) ? -2 : parsedRatio;
+    const timeLimit: number = isNaN(parsedTime) ? -2 : parsedTime;
+    this.isSavingShareLimit = true;
+    const ok: boolean = await this.service.setShareLimits(this.selectedHashes, ratioLimit, timeLimit);
+    this.isSavingShareLimit = false;
+    this.showShareLimitSheet = false;
+    if (ok) {
+      this.actionMessage = `已为 ${this.selectedHashes.length} 个任务设置做种规则`;
+      this.clearSelectionState();
+      await this.refreshData(false);
+    } else {
+      this.actionMessage = '批量设置做种规则失败';
+    }
+  }
+
+  @Builder
+  bulkShareLimitSheet() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Row()
+        .width('100%').height('100%')
+        .backgroundColor($r('app.color.download_overlay'))
+        .onClick(() => {
+          if (!this.isSavingShareLimit) {
+            this.showShareLimitSheet = false;
+          }
+        })
+
+      Column({ space: 14 }) {
+        Row() {
+          Text(`批量设置做种规则（${this.selectedHashes.length} 项）`)
+            .fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+          Blank()
+          Text('关闭').fontSize(13).fontColor($r('app.color.text_secondary')).onClick(() => {
+            if (!this.isSavingShareLimit) {
+              this.showShareLimitSheet = false;
+            }
+          })
+        }.width('100%')
+
+        Row({ space: 8 }) {
+          Text('全局默认')
+            .fontSize(11).fontColor($r('app.color.accent_color'))
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
+            .onClick(() => { this.bulkShareRatioInput = '-2'; this.bulkShareTimeInput = '-2'; })
+          Text('不限做种')
+            .fontSize(11).fontColor($r('app.color.accent_color'))
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
+            .onClick(() => { this.bulkShareRatioInput = '-1'; this.bulkShareTimeInput = '-1'; })
+          Text('1.0 / 24h')
+            .fontSize(11).fontColor($r('app.color.accent_color'))
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
+            .onClick(() => { this.bulkShareRatioInput = '1.0'; this.bulkShareTimeInput = '1440'; })
+          Text('2.0 / 72h')
+            .fontSize(11).fontColor($r('app.color.accent_color'))
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
+            .onClick(() => { this.bulkShareRatioInput = '2.0'; this.bulkShareTimeInput = '4320'; })
+        }.width('100%')
+
+        Column({ space: 6 }) {
+          Text('分享率上限（-2 全局，-1 不限，如 1.5）').fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
+          TextInput({ placeholder: '-2', text: this.bulkShareRatioInput })
+            .type(InputType.NUMBER_DECIMAL)
+            .height(44).borderRadius(12)
+            .backgroundColor($r('app.color.login_input_background'))
+            .fontColor($r('app.color.text_primary'))
+            .onChange((val: string) => { this.bulkShareRatioInput = val; })
+        }
+
+        Column({ space: 6 }) {
+          Text('做种时长上限（分钟，-2 全局，-1 不限，如 1440）').fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
+          TextInput({ placeholder: '-2', text: this.bulkShareTimeInput })
+            .type(InputType.Number)
+            .height(44).borderRadius(12)
+            .backgroundColor($r('app.color.login_input_background'))
+            .fontColor($r('app.color.text_primary'))
+            .onChange((val: string) => { this.bulkShareTimeInput = val; })
+        }
+
+        Button(this.isSavingShareLimit ? '保存中...' : '应用到选中任务')
+          .width('100%').height(46).fontSize(14).fontColor($r('app.color.dashboard_primary_action_fg'))
+          .backgroundColor($r('app.color.dashboard_primary_action_bg')).borderRadius(14).enabled(!this.isSavingShareLimit)
+          .onClick(() => { this.handleBulkSetShareLimits(); })
       }
       .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 40 })
       .backgroundColor($r('app.color.card_background'))

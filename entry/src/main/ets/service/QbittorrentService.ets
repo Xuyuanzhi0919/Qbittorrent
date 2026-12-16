@@ -8,11 +8,13 @@ import { TorrentProperties } from '../model/TorrentProperties';
 import { TorrentPeersSync } from '../model/TorrentPeersSync';
 import { SyncMainData } from '../model/SyncMainData';
 import { RssFeed } from '../model/RssFeed';
+import { RssRule } from '../model/RssRule';
 import { SearchPlugin, SearchResultsPage } from '../model/SearchResult';
 import { ApiResult } from '../model/ApiResult';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppConstants } from '../common/constants/AppConstants';
 import { notificationManager } from '@kit.NotificationKit';
+import { WidgetDataHelper } from '../widget/WidgetDataHelper';
 
 export class TorrentFilter {
   static readonly ALL: string = 'all';
@@ -198,6 +200,9 @@ export class QbittorrentService {
     }
 
     this.prevDownloadingHashes = currentDownloading;
+    WidgetDataHelper.pushSnapshotToAllForms(
+      WidgetDataHelper.buildSnapshot(this.lastSyncedTransferInfo, torrents)
+    );
   }
 
   private async publishCompletionNotification(torrent: TorrentInfo): Promise<void> {
@@ -279,11 +284,23 @@ export class QbittorrentService {
     return null;
   }
 
-  async addTorrent(urls: string, savePath?: string, category?: string, tags?: string, paused?: boolean): Promise<boolean> {
+  async addTorrent(
+    urls: string,
+    savePath?: string,
+    category?: string,
+    tags?: string,
+    paused?: boolean,
+    dlLimit?: number,
+    upLimit?: number,
+    ratioLimit?: number,
+    seedingTimeLimit?: number
+  ): Promise<boolean> {
     if (!this.connectionManager.isConnected) {
       return false;
     }
-    const result: ApiResult<string> = await this.getApi().addTorrent(urls, savePath, category, tags, paused);
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(
+      () => this.getApi().addTorrent(urls, savePath, category, tags, paused, dlLimit, upLimit, ratioLimit, seedingTimeLimit)
+    );
     return result.success;
   }
 
@@ -672,6 +689,40 @@ export class QbittorrentService {
       return;
     }
     await this.executeWithAuthRetry<string>(() => this.getApi().deleteSearch(searchId));
+  }
+
+  async fetchRssRules(): Promise<RssRule[]> {
+    if (!this.connectionManager.isConnected) {
+      return [];
+    }
+    const result: ApiResult<RssRule[]> = await this.executeWithAuthRetry<RssRule[]>(() => this.getApi().getRssRules());
+    return result.success && result.data !== null ? result.data : [];
+  }
+
+  async setRssRule(rule: RssRule): Promise<boolean> {
+    if (!this.connectionManager.isConnected) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(() => this.getApi().setRssRule(rule));
+    return result.success;
+  }
+
+  async removeRssRule(ruleName: string): Promise<boolean> {
+    if (!this.connectionManager.isConnected) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(() => this.getApi().removeRssRule(ruleName));
+    return result.success;
+  }
+
+  async fetchRssMatchingArticles(ruleName: string): Promise<string[]> {
+    if (!this.connectionManager.isConnected) {
+      return [];
+    }
+    const result: ApiResult<string[]> = await this.executeWithAuthRetry<string[]>(
+      () => this.getApi().getRssMatchingArticles(ruleName)
+    );
+    return result.success && result.data !== null ? result.data : [];
   }
 
   startPolling(intervalMs: number, callback: () => void): void {

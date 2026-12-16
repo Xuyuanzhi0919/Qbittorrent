@@ -51,6 +51,10 @@ export class QbiApiPaths {
   static readonly RSS_ADD_FEED: string = '/api/v2/rss/addFeed';
   static readonly RSS_REMOVE_ITEM: string = '/api/v2/rss/removeItem';
   static readonly RSS_REFRESH_ITEM: string = '/api/v2/rss/refreshItem';
+  static readonly RSS_RULES: string = '/api/v2/rss/rules';
+  static readonly RSS_SET_RULE: string = '/api/v2/rss/setRule';
+  static readonly RSS_REMOVE_RULE: string = '/api/v2/rss/removeRule';
+  static readonly RSS_MATCHING_ARTICLES: string = '/api/v2/rss/matchingArticles';
   static readonly SEARCH_START: string = '/api/v2/search/start';
   static readonly SEARCH_STOP: string = '/api/v2/search/stop';
   static readonly SEARCH_STATUS: string = '/api/v2/search/status';

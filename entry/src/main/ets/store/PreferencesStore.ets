@@ -2,6 +2,7 @@ import { preferences } from '@kit.ArkData';
 import { Context } from '@kit.AbilityKit';
 import { AppConstants } from '../common/constants/AppConstants';
 import { ServerConfig } from '../model/ServerConfig';
+import { DownloadTemplate } from '../model/DownloadTemplate';
 import { Logger } from '../common/utils/Logger';
 
 export class PreferencesStore {
@@ -247,6 +248,113 @@ export class PreferencesStore {
     } catch (err) {
       Logger.error('Failed to load remember_password: ' + JSON.stringify(err));
       return true;
+    }
+  }
+
+  async saveDownloadTemplates(templates: DownloadTemplate[]): Promise<void> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return;
+    }
+    try {
+      const serialized: Record<string, Object>[] = [];
+      for (const tpl of templates) {
+        if (tpl.name.trim().length > 0) {
+          serialized.push(tpl.toJson());
+        }
+      }
+      await this.prefs.put('download_templates', JSON.stringify(serialized));
+      await this.prefs.flush();
+    } catch (err) {
+      Logger.error('Failed to save download_templates: ' + JSON.stringify(err));
+    }
+  }
+
+  async loadDownloadTemplates(): Promise<DownloadTemplate[]> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return [];
+    }
+    try {
+      const raw: string = await this.prefs.get('download_templates', '') as string;
+      if (raw.length === 0) {
+        return [];
+      }
+      const parsed: Object[] = JSON.parse(raw) as Object[];
+      const list: DownloadTemplate[] = [];
+      for (const item of parsed) {
+        if (item !== null && item !== undefined && typeof item === 'object') {
+          const tpl: DownloadTemplate = DownloadTemplate.fromJson(item as Record<string, Object>);
+          if (tpl.name.trim().length > 0) {
+            list.push(tpl);
+          }
+        }
+      }
+      return list;
+    } catch (err) {
+      Logger.error('Failed to load download_templates: ' + JSON.stringify(err));
+      return [];
+    }
+  }
+
+  async saveWidgetFormIds(formIds: string[]): Promise<void> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return;
+    }
+    try {
+      await this.prefs.put('widget_form_ids', JSON.stringify(formIds));
+      await this.prefs.flush();
+    } catch (err) {
+      Logger.error('Failed to save widget_form_ids: ' + JSON.stringify(err));
+    }
+  }
+
+  async loadWidgetFormIds(): Promise<string[]> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return [];
+    }
+    try {
+      const raw: string = await this.prefs.get('widget_form_ids', '') as string;
+      if (raw.length === 0) {
+        return [];
+      }
+      const parsed: Object[] = JSON.parse(raw) as Object[];
+      const ids: string[] = [];
+      for (const item of parsed) {
+        if (typeof item === 'string' && (item as string).length > 0) {
+          ids.push(item as string);
+        }
+      }
+      return ids;
+    } catch (_err) {
+      return [];
+    }
+  }
+
+  async saveWidgetSnapshot(snapshotJson: string): Promise<void> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return;
+    }
+    try {
+      await this.prefs.put('widget_snapshot', snapshotJson);
+      await this.prefs.flush();
+    } catch (err) {
+      Logger.error('Failed to save widget_snapshot: ' + JSON.stringify(err));
+    }
+  }
+
+  async loadWidgetSnapshot(): Promise<string> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return '';
+    }
+    try {
+      return await this.prefs.get('widget_snapshot', '') as string;
+    } catch (_err) {
+      return '';
     }
   }
 }

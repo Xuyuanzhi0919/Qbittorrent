@@ -47,6 +47,10 @@ export struct TorrentDetailPage {
   @State isSavingTracker: boolean = false;
   @State editingTrackerOrigUrl: string = '';
   @State editingTrackerNewUrl: string = '';
+  @State showShareLimitSheet: boolean = false;
+  @State shareRatioInput: string = '';
+  @State shareTimeInput: string = '';
+  @State isSavingShareLimit: boolean = false;
 
   private pathStack: NavPathStack = new NavPathStack();
   private contentScroller: Scroller = new Scroller();
@@ -722,6 +726,9 @@ export struct TorrentDetailPage {
         if (this.editingTrackerOrigUrl.length > 0) {
           this.editTrackerSheet()
         }
+        if (this.showShareLimitSheet) {
+          this.shareLimitSheet()
+        }
       }
       .width('100%')
       .height('100%')
@@ -950,6 +957,36 @@ export struct TorrentDetailPage {
           this.strategyTogglePill('置顶队列', false, () => { this.handleQueuePriority(true); })
           this.strategyTogglePill('置底队列', false, () => { this.handleQueuePriority(false); })
         }.width('100%')
+
+        Row() {
+          Column({ space: 2 }) {
+            Text('做种规则（分享率 / 时长）')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.text_primary'))
+            Text(this.torrentInfo.getShareLimitSummary())
+              .fontSize(11)
+              .fontColor($r('app.color.text_secondary'))
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          Text('设置')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.accent_color'))
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .backgroundColor($r('app.color.dashboard_surface_info'))
+            .borderRadius(999)
+        }
+        .width('100%')
+        .padding({ left: 12, right: 10, top: 10, bottom: 10 })
+        .backgroundColor($r('app.color.dashboard_surface_soft'))
+        .border({ width: 1, color: $r('app.color.dashboard_border') })
+        .borderRadius(12)
+        .onClick(() => {
+          this.openShareLimitSheet();
+        })
       }
       .width('100%')
       .padding(14)
@@ -1591,6 +1628,112 @@ export struct TorrentDetailPage {
           .width('100%').height(46).fontSize(14).fontColor($r('app.color.dashboard_primary_action_fg'))
           .backgroundColor($r('app.color.dashboard_primary_action_bg')).borderRadius(14).enabled(!this.isSavingTracker)
           .onClick(() => { this.handleEditTracker(); })
+      }
+      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 40 })
+      .backgroundColor($r('app.color.card_background'))
+      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
+    }
+    .width('100%').height('100%')
+  }
+
+  private openShareLimitSheet(): void {
+    const r: number = this.torrentInfo.ratio_limit !== -2 ? this.torrentInfo.ratio_limit : this.torrentInfo.max_ratio;
+    const t: number = this.torrentInfo.seeding_time_limit !== -2 ? this.torrentInfo.seeding_time_limit : this.torrentInfo.max_seeding_time;
+    this.shareRatioInput = r >= 0 ? r.toString() : (r === -1 ? '-1' : '-2');
+    this.shareTimeInput = t >= 0 ? t.toString() : (t === -1 ? '-1' : '-2');
+    this.showShareLimitSheet = true;
+  }
+
+  private async handleSaveShareLimits(): Promise<void> {
+    if (this.isSavingShareLimit) {
+      return;
+    }
+    const parsedRatio: number = parseFloat(this.shareRatioInput.trim());
+    const parsedTime: number = parseInt(this.shareTimeInput.trim());
+    const ratioLimit: number = isNaN(parsedRatio) ? -2 : parsedRatio;
+    const timeLimit: number = isNaN(parsedTime) ? -2 : parsedTime;
+    this.isSavingShareLimit = true;
+    const ok: boolean = await this.service.setShareLimits([this.torrentHash], ratioLimit, timeLimit);
+    this.isSavingShareLimit = false;
+    this.showShareLimitSheet = false;
+    if (ok) {
+      this.showActionMessage('做种规则已更新');
+      await this.loadData(false);
+    } else {
+      this.showActionMessage('设置做种规则失败');
+    }
+  }
+
+  @Builder
+  shareLimitSheet() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Row()
+        .width('100%').height('100%')
+        .backgroundColor($r('app.color.dashboard_overlay'))
+        .onClick(() => {
+          if (!this.isSavingShareLimit) {
+            this.showShareLimitSheet = false;
+          }
+        })
+
+      Column({ space: 14 }) {
+        Row() {
+          Text('做种规则').fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+          Blank()
+          Text('关闭').fontSize(13).fontColor($r('app.color.text_secondary')).onClick(() => {
+            if (!this.isSavingShareLimit) {
+              this.showShareLimitSheet = false;
+            }
+          })
+        }.width('100%')
+
+        Row({ space: 8 }) {
+          Text('全局默认')
+            .fontSize(11).fontColor($r('app.color.accent_color'))
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
+            .onClick(() => { this.shareRatioInput = '-2'; this.shareTimeInput = '-2'; })
+          Text('不限做种')
+            .fontSize(11).fontColor($r('app.color.accent_color'))
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
+            .onClick(() => { this.shareRatioInput = '-1'; this.shareTimeInput = '-1'; })
+          Text('1.0 / 24h')
+            .fontSize(11).fontColor($r('app.color.accent_color'))
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
+            .onClick(() => { this.shareRatioInput = '1.0'; this.shareTimeInput = '1440'; })
+          Text('2.0 / 72h')
+            .fontSize(11).fontColor($r('app.color.accent_color'))
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
+            .onClick(() => { this.shareRatioInput = '2.0'; this.shareTimeInput = '4320'; })
+        }.width('100%')
+
+        Column({ space: 6 }) {
+          Text('分享率上限（-2 全局，-1 不限，如 1.5）').fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
+          TextInput({ placeholder: '-2', text: this.shareRatioInput })
+            .type(InputType.NUMBER_DECIMAL)
+            .height(44).borderRadius(12)
+            .backgroundColor($r('app.color.login_input_background'))
+            .fontColor($r('app.color.text_primary'))
+            .onChange((val: string) => { this.shareRatioInput = val; })
+        }
+
+        Column({ space: 6 }) {
+          Text('做种时长上限（分钟，-2 全局，-1 不限，如 1440）').fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
+          TextInput({ placeholder: '-2', text: this.shareTimeInput })
+            .type(InputType.Number)
+            .height(44).borderRadius(12)
+            .backgroundColor($r('app.color.login_input_background'))
+            .fontColor($r('app.color.text_primary'))
+            .onChange((val: string) => { this.shareTimeInput = val; })
+        }
+
+        Button(this.isSavingShareLimit ? '保存中...' : '保存做种规则')
+          .width('100%').height(46).fontSize(14).fontColor($r('app.color.dashboard_primary_action_fg'))
+          .backgroundColor($r('app.color.dashboard_primary_action_bg')).borderRadius(14).enabled(!this.isSavingShareLimit)
+          .onClick(() => { this.handleSaveShareLimits(); })
       }
       .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 40 })
       .backgroundColor($r('app.color.card_background'))

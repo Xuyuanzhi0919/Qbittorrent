@@ -72,6 +72,10 @@
     { "name": "free_space", "value": "剩余空间" },
     { "name": "added_on", "value": "添加时间" },
     { "name": "completed_on", "value": "完成时间" },
-    { "name": "priority", "value": "优先级" }
+    { "name": "priority", "value": "优先级" },
+    { "name": "EntryFormAbility_label", "value": "TorrentPilot 卡片" },
+    { "name": "EntryFormAbility_desc", "value": "桌面查看实时下载速度与任务进度" },
+    { "name": "widget_display_name", "value": "实时下载监控" },
+    { "name": "widget_desc", "value": "在桌面查看 qBittorrent 实时速率与活跃任务进度" }
   ]
 }

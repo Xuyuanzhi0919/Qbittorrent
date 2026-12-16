@@ -24,6 +24,30 @@ export class TorrentInfo {
   f_l_piece_prio: boolean = false;
   force_start: boolean = false;
   super_seeding: boolean = false;
+  max_ratio: number = -1;
+  max_seeding_time: number = -1;
+  ratio_limit: number = -2;
+  seeding_time_limit: number = -2;
+
+  getShareLimitSummary(): string {
+    const r: number = this.ratio_limit !== -2 ? this.ratio_limit : this.max_ratio;
+    const t: number = this.seeding_time_limit !== -2 ? this.seeding_time_limit : this.max_seeding_time;
+    const parts: string[] = [];
+    if (this.ratio_limit === -2 && this.seeding_time_limit === -2 && this.max_ratio < 0 && this.max_seeding_time < 0) {
+      return '跟随全局';
+    }
+    if (r >= 0) {
+      parts.push(`分享率 ${r.toFixed(2)}`);
+    } else if (r === -1) {
+      parts.push('分享率不限');
+    }
+    if (t >= 0) {
+      parts.push(t >= 60 && t % 60 === 0 ? `做种 ${Math.floor(t / 60)}h` : `做种 ${t}m`);
+    } else if (t === -1) {
+      parts.push('时长不限');
+    }
+    return parts.length > 0 ? parts.join(' · ') : '跟随全局';
+  }
 
   isDownloading(): boolean {
     return this.state === 'downloading' || this.state === 'stalledDL' || this.state === 'metaDL' || this.state === 'forcedDL';
@@ -152,6 +176,18 @@ export class TorrentInfo {
     if (TorrentInfo.hasField(json, 'super_seeding')) {
       this.super_seeding = typeof json['super_seeding'] === 'boolean' ? json['super_seeding'] as boolean : false;
     }
+    if (TorrentInfo.hasField(json, 'max_ratio')) {
+      this.max_ratio = TorrentInfo.readNumberAllowNegative(json['max_ratio']);
+    }
+    if (TorrentInfo.hasField(json, 'max_seeding_time')) {
+      this.max_seeding_time = TorrentInfo.readNumberAllowNegative(json['max_seeding_time']);
+    }
+    if (TorrentInfo.hasField(json, 'ratio_limit')) {
+      this.ratio_limit = TorrentInfo.readNumberAllowNegative(json['ratio_limit']);
+    }
+    if (TorrentInfo.hasField(json, 'seeding_time_limit')) {
+      this.seeding_time_limit = TorrentInfo.readNumberAllowNegative(json['seeding_time_limit']);
+    }
   }
 
   static copyFrom(source: TorrentInfo): TorrentInfo {
@@ -181,6 +217,10 @@ export class TorrentInfo {
     t.f_l_piece_prio = source.f_l_piece_prio;
     t.force_start = source.force_start;
     t.super_seeding = source.super_seeding;
+    t.max_ratio = source.max_ratio;
+    t.max_seeding_time = source.max_seeding_time;
+    t.ratio_limit = source.ratio_limit;
+    t.seeding_time_limit = source.seeding_time_limit;
     return t;
   }
 

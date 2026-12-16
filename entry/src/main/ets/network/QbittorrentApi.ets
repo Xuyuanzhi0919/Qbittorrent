@@ -10,6 +10,7 @@ import { TorrentProperties } from '../model/TorrentProperties';
 import { TorrentPeersSync } from '../model/TorrentPeersSync';
 import { SyncMainData } from '../model/SyncMainData';
 import { RssFeed } from '../model/RssFeed';
+import { RssRule } from '../model/RssRule';
 import { SearchPlugin, SearchResultItem, SearchResultsPage } from '../model/SearchResult';
 import { Logger } from '../common/utils/Logger';
 
@@ -281,7 +282,17 @@ export class QbittorrentApi {
     }
   }
 
-  async addTorrent(urls: string, savePath?: string, category?: string, tags?: string, paused?: boolean): Promise<ApiResult<string>> {
+  async addTorrent(
+    urls: string,
+    savePath?: string,
+    category?: string,
+    tags?: string,
+    paused?: boolean,
+    dlLimit?: number,
+    upLimit?: number,
+    ratioLimit?: number,
+    seedingTimeLimit?: number
+  ): Promise<ApiResult<string>> {
     const params: Record<string, string> = {
       'urls': urls,
     };
@@ -300,6 +311,18 @@ export class QbittorrentApi {
       if (await this.isModernStateApi()) {
         params['stopped'] = flag;
       }
+    }
+    if (dlLimit !== undefined && dlLimit > 0) {
+      params['dlLimit'] = dlLimit.toString();
+    }
+    if (upLimit !== undefined && upLimit > 0) {
+      params['upLimit'] = upLimit.toString();
+    }
+    if (ratioLimit !== undefined && ratioLimit !== -2) {
+      params['ratioLimit'] = ratioLimit.toString();
+    }
+    if (seedingTimeLimit !== undefined && seedingTimeLimit !== -2) {
+      params['seedingTimeLimit'] = seedingTimeLimit.toString();
     }
     const result: ApiResult<string> = await this.client.post(QbiApiPaths.TORRENT_ADD, params);
     if (result.success) {
@@ -704,6 +727,68 @@ export class QbittorrentApi {
   async deleteSearch(searchId: number): Promise<ApiResult<string>> {
     const params: Record<string, string> = { 'id': searchId.toString() };
     return await this.client.post(QbiApiPaths.SEARCH_DELETE, params);
+  }
+
+  async getRssRules(): Promise<ApiResult<RssRule[]>> {
+    const result: ApiResult<string> = await this.client.get(QbiApiPaths.RSS_RULES);
+    if (!result.success) {
+      return ApiResult.fail<RssRule[]>(result.error, result.statusCode);
+    }
+    try {
+      const parsed: Record<string, Object> = JSON.parse(result.data as string) as Record<string, Object>;
+      const rules: RssRule[] = [];
+      const keys: string[] = Object.keys(parsed);
+      for (const name of keys) {
+        const val: Object = parsed[name];
+        if (val !== undefined && val !== null && typeof val === 'object') {
+          rules.push(RssRule.fromJson(name, val as Record<string, Object>));
+        }
+      }
+      return ApiResult.ok<RssRule[]>(rules);
+    } catch (_err) {
+      return ApiResult.fail<RssRule[]>('解析 RSS 自动下载规则失败');
+    }
+  }
+
+  async setRssRule(rule: RssRule): Promise<ApiResult<string>> {
+    const params: Record<string, string> = {
+      'ruleName': rule.name.trim(),
+      'ruleDef': rule.toRuleDefJson(),
+    };
+    return await this.client.post(QbiApiPaths.RSS_SET_RULE, params);
+  }
+
+  async removeRssRule(ruleName: string): Promise<ApiResult<string>> {
+    const params: Record<string, string> = {
+      'ruleName': ruleName,
+    };
+    return await this.client.post(QbiApiPaths.RSS_REMOVE_RULE, params);
+  }
+
+  async getRssMatchingArticles(ruleName: string): Promise<ApiResult<string[]>> {
+    const path: string = QbiApiPaths.RSS_MATCHING_ARTICLES + '?ruleName=' + encodeURIComponent(ruleName);
+    const result: ApiResult<string> = await this.client.get(path);
+    if (!result.success) {
+      return ApiResult.fail<string[]>(result.error, result.statusCode);
+    }
+    try {
+      const parsed: Record<string, Object> = JSON.parse(result.data as string) as Record<string, Object>;
+      const titles: string[] = [];
+      const feedNames: string[] = Object.keys(parsed);
+      for (const feedName of feedNames) {
+        const arrRaw: Object = parsed[feedName];
+        if (Array.isArray(arrRaw)) {
+          for (const item of arrRaw as Object[]) {
+            if (typeof item === 'string' && (item as string).length > 0) {
+              titles.push(`[${feedName}] ${item as string}`);
+            }
+          }
+        }
+      }
+      return ApiResult.ok<string[]>(titles);
+    } catch (_err) {
+      return ApiResult.fail<string[]>('解析匹配结果失败');
+    }
   }
 
   private async normalizeTorrentFilter(filter: string): Promise<string> {

@@ -1,5 +1,7 @@
 import { PageHeading } from '../components/PageHeading';
 import { QbittorrentService } from '../service/QbittorrentService';
+import { DownloadTemplate } from '../model/DownloadTemplate';
+import { PreferencesStore } from '../store/PreferencesStore';
 import { AppService } from './Index';
 import pasteboard from '@ohos.pasteboard';
 import { picker } from '@kit.CoreFileKit';
@@ -15,7 +17,16 @@ export struct AddTorrentPage {
   @State savePath: string = '';
   @State category: string = '';
   @State tags: string = '';
+  @State dlLimitKbsInput: string = '';
+  @State upLimitKbsInput: string = '';
+  @State ratioLimitInput: string = '';
+  @State seedingTimeInput: string = '';
   @State startPaused: boolean = false;
+  @State templates: DownloadTemplate[] = [];
+  @State selectedTemplateId: string = '';
+  @State showSaveTemplateSheet: boolean = false;
+  @State templateNameInput: string = '';
+  @State showManageTemplatesSheet: boolean = false;
   @State isAdding: boolean = false;
   @State resultMessage: string = '';
   @State isSuccess: boolean = false;
@@ -25,11 +36,73 @@ export struct AddTorrentPage {
   private popTimer: number = -1;
 
   aboutToAppear(): void {
+    this.loadTemplates();
     const incoming: Object | undefined = AppStorage.get('pendingIncomingUri');
     if (typeof incoming === 'string' && incoming.length > 0) {
       AppStorage.setOrCreate('pendingIncomingUri', '');
       this.applyIncomingUri(incoming);
     }
+  }
+
+  private async loadTemplates(): Promise<void> {
+    this.templates = await PreferencesStore.getInstance().loadDownloadTemplates();
+  }
+
+  private applyTemplate(tpl: DownloadTemplate): void {
+    this.selectedTemplateId = tpl.id;
+    this.savePath = tpl.savePath;
+    this.category = tpl.category;
+    this.tags = tpl.tags;
+    this.dlLimitKbsInput = tpl.dlLimitKbs > 0 ? tpl.dlLimitKbs.toString() : '';
+    this.upLimitKbsInput = tpl.upLimitKbs > 0 ? tpl.upLimitKbs.toString() : '';
+    this.ratioLimitInput = tpl.ratioLimit >= 0 ? tpl.ratioLimit.toString() : (tpl.ratioLimit === -1 ? '-1' : '');
+    this.seedingTimeInput = tpl.seedingTimeLimit >= 0 ? tpl.seedingTimeLimit.toString() : (tpl.seedingTimeLimit === -1 ? '-1' : '');
+    this.startPaused = tpl.startPaused;
+    this.resultMessage = `已套用模板「${tpl.name}」`;
+    this.isSuccess = true;
+  }
+
+  private async handleSaveCurrentAsTemplate(): Promise<void> {
+    const name: string = this.templateNameInput.trim();
+    if (name.length === 0) {
+      return;
+    }
+    const tpl: DownloadTemplate = new DownloadTemplate(name);
+    tpl.savePath = this.savePath.trim();
+    tpl.category = this.category.trim();
+    tpl.tags = this.tags.trim();
+    const dlKbs: number = parseInt(this.dlLimitKbsInput.trim());
+    const ulKbs: number = parseInt(this.upLimitKbsInput.trim());
+    const ratioVal: number = parseFloat(this.ratioLimitInput.trim());
+    const seedMin: number = parseInt(this.seedingTimeInput.trim());
+    tpl.dlLimitKbs = !isNaN(dlKbs) && dlKbs > 0 ? dlKbs : 0;
+    tpl.upLimitKbs = !isNaN(ulKbs) && ulKbs > 0 ? ulKbs : 0;
+    tpl.ratioLimit = !isNaN(ratioVal) ? ratioVal : -2;
+    tpl.seedingTimeLimit = !isNaN(seedMin) ? seedMin : -2;
+    tpl.startPaused = this.startPaused;
+
+    const next: DownloadTemplate[] = this.templates.slice();
+    next.push(tpl);
+    await PreferencesStore.getInstance().saveDownloadTemplates(next);
+    this.templates = next;
+    this.selectedTemplateId = tpl.id;
+    this.templateNameInput = '';
+    this.showSaveTemplateSheet = false;
+    this.resultMessage = `模板「${name}」已保存`;
+    this.isSuccess = true;
+  }
+
+  private async handleDeleteTemplate(id: string): Promise<void> {
+    const next: DownloadTemplate[] = this.templates.filter((t: DownloadTemplate) => t.id !== id);
+    await PreferencesStore.getInstance().saveDownloadTemplates(next);
+    this.templates = next;
+    if (this.selectedTemplateId === id) {
+      this.selectedTemplateId = '';
+    }
+  }
+
+  private getUniqueUrlCount(): number {
+    return DownloadTemplate.deduplicateUrls(this.torrentUrl).length;
   }
 
   private applyIncomingUri(uri: string): void {
@@ -132,8 +205,17 @@ export struct AddTorrentPage {
     const savePathOpt: string | undefined = this.savePath.trim().length > 0 ? this.savePath.trim() : undefined;
     const categoryOpt: string | undefined = this.category.trim().length > 0 ? this.category.trim() : undefined;
     const tagsOpt: string | undefined = this.tags.trim().length > 0 ? this.tags.trim() : undefined;
+    const dlKbs: number = parseInt(this.dlLimitKbsInput.trim());
+    const ulKbs: number = parseInt(this.upLimitKbsInput.trim());
+    const dlLimitOpt: number | undefined = !isNaN(dlKbs) && dlKbs > 0 ? dlKbs * 1024 : undefined;
+    const upLimitOpt: number | undefined = !isNaN(ulKbs) && ulKbs > 0 ? ulKbs * 1024 : undefined;
+    const ratioVal: number = parseFloat(this.ratioLimitInput.trim());
+    const ratioOpt: number | undefined = !isNaN(ratioVal) ? ratioVal : undefined;
+    const seedMin: number = parseInt(this.seedingTimeInput.trim());
+    const seedTimeOpt: number | undefined = !isNaN(seedMin) ? seedMin : undefined;
 
     let success: boolean;
+    let addedCount: number = 1;
     if (hasFile) {
       success = await this.service.addTorrentFile(
         this.selectedFilePath, this.selectedFileName,
@@ -145,14 +227,24 @@ export struct AddTorrentPage {
         this.selectedFileName = '';
       }
     } else {
+      const uniqueUrls: string[] = DownloadTemplate.deduplicateUrls(this.torrentUrl);
+      addedCount = uniqueUrls.length;
       success = await this.service.addTorrent(
-        this.torrentUrl.trim(), savePathOpt, categoryOpt, tagsOpt, this.startPaused
+        uniqueUrls.join('\n'),
+        savePathOpt,
+        categoryOpt,
+        tagsOpt,
+        this.startPaused,
+        dlLimitOpt,
+        upLimitOpt,
+        ratioOpt,
+        seedTimeOpt
       );
     }
 
     this.isAdding = false;
     if (success) {
-      this.resultMessage = '任务已添加';
+      this.resultMessage = addedCount > 1 ? `已批量添加 ${addedCount} 个任务（已自动去重）` : '任务已添加';
       this.isSuccess = true;
       this.notifyDownloadListUpdated();
       if (this.popTimer !== -1) {
@@ -204,6 +296,11 @@ export struct AddTorrentPage {
     this.savePath = '';
     this.category = '';
     this.tags = '';
+    this.dlLimitKbsInput = '';
+    this.upLimitKbsInput = '';
+    this.ratioLimitInput = '';
+    this.seedingTimeInput = '';
+    this.selectedTemplateId = '';
     this.startPaused = false;
     this.resultMessage = '';
     this.selectedFilePath = '';
@@ -245,6 +342,7 @@ export struct AddTorrentPage {
               this.resultBanner()
             }
             this.serverSummaryBar()
+            this.templatesCard()
             this.sourceCard()
             this.locationCard()
             this.startupCard()
@@ -253,6 +351,12 @@ export struct AddTorrentPage {
         }
         .width('100%').height('100%').align(Alignment.Top).scrollBar(BarState.Off)
         this.bottomActionBar()
+        if (this.showSaveTemplateSheet) {
+          this.saveTemplateSheet()
+        }
+        if (this.showManageTemplatesSheet) {
+          this.manageTemplatesSheet()
+        }
       }
       .width('100%').height('100%').backgroundColor($r('app.color.page_background'))
     }
@@ -322,7 +426,16 @@ export struct AddTorrentPage {
   @Builder
   private sourceCard() {
     Column({ space: 12 }) {
-      Text('磁力链接 / 种子来源').fontSize(15).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+      Row() {
+        Text('磁力链接 / 种子来源').fontSize(15).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+        Blank()
+        if (this.selectedFileName.length === 0 && this.getUniqueUrlCount() > 1) {
+          Text(`批量 ${this.getUniqueUrlCount()} 条 · 自动去重`)
+            .fontSize(11).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
+            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+            .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
+        }
+      }.width('100%')
       if (this.selectedFileName.length > 0) {
         Row({ space: 8 }) {
           Text(this.selectedFileName).fontSize(14).fontColor($r('app.color.text_primary')).layoutWeight(1)
@@ -384,6 +497,14 @@ export struct AddTorrentPage {
         this.field('分类', '系统镜像', this.category, (text: string) => { this.category = text; })
         this.field('标签', 'linux, iso', this.tags, (text: string) => { this.tags = text; })
       }
+      Row({ space: 10 }) {
+        this.field('下载限速 (KB/s)', '留空不限', this.dlLimitKbsInput, (text: string) => { this.dlLimitKbsInput = text; })
+        this.field('上传限速 (KB/s)', '留空不限', this.upLimitKbsInput, (text: string) => { this.upLimitKbsInput = text; })
+      }
+      Row({ space: 10 }) {
+        this.field('分享率上限', '-2全局 / -1不限', this.ratioLimitInput, (text: string) => { this.ratioLimitInput = text; })
+        this.field('做种时长 (分钟)', '-2全局 / -1不限', this.seedingTimeInput, (text: string) => { this.seedingTimeInput = text; })
+      }
     }
     .width('100%').alignItems(HorizontalAlign.Start).padding(16)
     .backgroundColor($r('app.color.card_background')).borderRadius(20)
@@ -421,5 +542,117 @@ export struct AddTorrentPage {
     }
     .width('100%').padding({ left: 16, right: 16, top: 10, bottom: 22 })
     .backgroundColor($r('app.color.page_background'))
+  }
+
+  @Builder
+  private templatesCard() {
+    Column({ space: 10 }) {
+      Row({ space: 8 }) {
+        Text('下载模板').fontSize(14).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+        Blank()
+        Text('+ 存为模板')
+          .fontSize(11).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
+          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+          .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
+          .onClick(() => { this.showSaveTemplateSheet = true; })
+        if (this.templates.length > 0) {
+          Text('管理')
+            .fontSize(11).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_secondary'))
+            .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+            .backgroundColor($r('app.color.dashboard_surface_soft')).borderRadius(999)
+            .onClick(() => { this.showManageTemplatesSheet = true; })
+        }
+      }.width('100%')
+
+      if (this.templates.length === 0) {
+        Text('可将常用路径、分类、标签、限速与做种规则保存为模板，下次一键填入')
+          .fontSize(12).fontColor($r('app.color.text_hint')).width('100%')
+      } else {
+        Scroll() {
+          Row({ space: 8 }) {
+            ForEach(this.templates, (tpl: DownloadTemplate) => {
+              Column({ space: 2 }) {
+                Text(tpl.name)
+                  .fontSize(12).fontWeight(FontWeight.Bold)
+                  .fontColor(this.selectedTemplateId === tpl.id ? Color.White : $r('app.color.text_primary'))
+                Text(tpl.getSummary())
+                  .fontSize(10)
+                  .fontColor(this.selectedTemplateId === tpl.id ? '#E0EAFF' : $r('app.color.text_secondary'))
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .alignItems(HorizontalAlign.Start)
+              .constraintSize({ maxWidth: 180 })
+              .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+              .backgroundColor(this.selectedTemplateId === tpl.id
+                ? $r('app.color.accent_color')
+                : $r('app.color.dashboard_surface_soft'))
+              .borderRadius(12)
+              .onClick(() => { this.applyTemplate(tpl); })
+            }, (tpl: DownloadTemplate) => tpl.id)
+          }
+        }
+        .scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%')
+      }
+    }
+    .width('100%').padding(14).backgroundColor($r('app.color.card_background')).borderRadius(20)
+    .border({ width: 1, color: $r('app.color.dashboard_border') })
+  }
+
+  @Builder
+  private saveTemplateSheet() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Row().width('100%').height('100%').backgroundColor($r('app.color.dashboard_overlay'))
+        .onClick(() => { this.showSaveTemplateSheet = false; })
+      Column({ space: 12 }) {
+        Text('保存当前配置为模板').fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).width('100%')
+        Text('将保存当前填写的路径、分类、标签、限速、做种规则与暂停开关')
+          .fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
+        TextInput({ placeholder: '模板名称（如：4K 电影 / PT 保种）', text: this.templateNameInput })
+          .height(44).backgroundColor($r('app.color.dashboard_surface_soft')).borderRadius(12)
+          .onChange((v: string) => { this.templateNameInput = v; })
+        Button('保存模板')
+          .width('100%').height(46).fontColor(Color.White).backgroundColor($r('app.color.accent_color')).borderRadius(14)
+          .onClick(() => { this.handleSaveCurrentAsTemplate(); })
+      }
+      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 38 }).backgroundColor($r('app.color.card_background'))
+      .borderRadius({ topLeft: 24, topRight: 24 })
+    }
+    .width('100%').height('100%')
+  }
+
+  @Builder
+  private manageTemplatesSheet() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Row().width('100%').height('100%').backgroundColor($r('app.color.dashboard_overlay'))
+        .onClick(() => { this.showManageTemplatesSheet = false; })
+      Column({ space: 12 }) {
+        Row() {
+          Text('管理下载模板').fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+          Blank()
+          Text('完成').fontSize(13).fontColor($r('app.color.accent_color'))
+            .onClick(() => { this.showManageTemplatesSheet = false; })
+        }.width('100%')
+
+        ForEach(this.templates, (tpl: DownloadTemplate) => {
+          Row({ space: 10 }) {
+            Column({ space: 2 }) {
+              Text(tpl.name).fontSize(14).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+              Text(tpl.getSummary()).fontSize(11).fontColor($r('app.color.text_secondary'))
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .alignItems(HorizontalAlign.Start).layoutWeight(1)
+            Text('删除')
+              .fontSize(12).fontColor($r('app.color.error_color'))
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+              .backgroundColor($r('app.color.dashboard_surface_danger')).borderRadius(999)
+              .onClick(() => { this.handleDeleteTemplate(tpl.id); })
+          }
+          .width('100%').padding(12).backgroundColor($r('app.color.dashboard_surface_soft')).borderRadius(12)
+        }, (tpl: DownloadTemplate) => tpl.id)
+      }
+      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 38 }).backgroundColor($r('app.color.card_background'))
+      .borderRadius({ topLeft: 24, topRight: 24 })
+    }
+    .width('100%').height('100%')
   }
 }

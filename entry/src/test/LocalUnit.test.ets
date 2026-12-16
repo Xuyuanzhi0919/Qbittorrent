@@ -6,6 +6,9 @@ import { SyncMainData } from '../main/ets/model/SyncMainData';
 import { TorrentPeer } from '../main/ets/model/TorrentPeer';
 import { ServerConfig } from '../main/ets/model/ServerConfig';
 import { RssFeed } from '../main/ets/model/RssFeed';
+import { RssRule } from '../main/ets/model/RssRule';
+import { DownloadTemplate } from '../main/ets/model/DownloadTemplate';
+import { WidgetDataHelper, WidgetSnapshot } from '../main/ets/widget/WidgetDataHelper';
 import { SearchPlugin, SearchResultItem } from '../main/ets/model/SearchResult';
 import { HttpClient } from '../main/ets/network/HttpClient';
 
@@ -187,6 +190,95 @@ export default function localUnitTest() {
         .assertEqual('SID=realToken789');
       expect(HttpClient.parseSidCookiePair('Path=/; HttpOnly'))
         .assertEqual('');
+    });
+
+    it('parses share limits on TorrentInfo and formats summary', 0, () => {
+      const t: TorrentInfo = TorrentInfo.fromJson({
+        'hash': 'abc',
+        'ratio_limit': 1.5,
+        'seeding_time_limit': 1440
+      });
+      expect(t.ratio_limit).assertEqual(1.5);
+      expect(t.seeding_time_limit).assertEqual(1440);
+      expect(t.getShareLimitSummary()).assertEqual('分享率 1.50 · 做种 24h');
+
+      const tGlobal: TorrentInfo = TorrentInfo.fromJson({
+        'hash': 'def',
+        'ratio_limit': -2,
+        'seeding_time_limit': -2
+      });
+      expect(tGlobal.getShareLimitSummary()).assertEqual('跟随全局');
+    });
+
+    it('parses and serializes RssRule across qBittorrent 4.x and 5.x formats', 0, () => {
+      const tp: Record<string, Object> = {
+        'category': 'anime',
+        'save_path': '/downloads/anime',
+        'stopped': true
+      };
+      const raw: Record<string, Object> = {
+        'enabled': true,
+        'mustContain': '1080P',
+        'mustNotContain': '720P',
+        'useRegex': true,
+        'episodeFilter': '1x01-12;',
+        'smartFilter': true,
+        'affectedFeeds': ['https://example.com/rss'],
+        'torrentParams': tp
+      };
+      const rule: RssRule = RssRule.fromJson('AnimeRule', raw);
+      expect(rule.name).assertEqual('AnimeRule');
+      expect(rule.assignedCategory).assertEqual('anime');
+      expect(rule.savePath).assertEqual('/downloads/anime');
+      expect(rule.addPaused).assertTrue();
+      expect(rule.affectedFeeds.length).assertEqual(1);
+
+      const serialized: string = rule.toRuleDefJson();
+      expect(serialized.includes('"mustContain":"1080P"')).assertTrue();
+      expect(serialized.includes('"category":"anime"')).assertTrue();
+    });
+
+    it('round-trips DownloadTemplate and deduplicates multi-line URLs', 0, () => {
+      const tpl: DownloadTemplate = new DownloadTemplate('4K Movies');
+      tpl.savePath = '/media/movies';
+      tpl.category = 'movies';
+      tpl.tags = '4k,hdr';
+      tpl.dlLimitKbs = 5120;
+      tpl.ratioLimit = 2.0;
+      const restored: DownloadTemplate = DownloadTemplate.fromJson(tpl.toJson());
+      expect(restored.name).assertEqual('4K Movies');
+      expect(restored.dlLimitKbs).assertEqual(5120);
+      expect(restored.ratioLimit).assertEqual(2.0);
+      expect(restored.getSummary().includes('分类:movies')).assertTrue();
+
+      const urls: string[] = DownloadTemplate.deduplicateUrls(
+        'magnet:?xt=urn:btih:111\n\nmagnet:?xt=urn:btih:222\n  magnet:?xt=urn:btih:111  \nhttps://a.com/x.torrent'
+      );
+      expect(urls.length).assertEqual(3);
+      expect(urls[0]).assertEqual('magnet:?xt=urn:btih:111');
+      expect(urls[2]).assertEqual('https://a.com/x.torrent');
+    });
+
+    it('builds and parses WidgetSnapshot safely', 0, () => {
+      const info: TransferInfo = TransferInfo.fromJson({
+        'dl_info_speed': 2097152,
+        'up_info_speed': 524288,
+        'connection_status': 'connected'
+      });
+      const t1: TorrentInfo = TorrentInfo.fromJson({
+        'hash': 'h1',
+        'name': 'Ubuntu 24.04 LTS',
+        'state': 'downloading',
+        'dlspeed': 2097152,
+        'progress': 0.64
+      });
+      const snap: WidgetSnapshot = WidgetDataHelper.buildSnapshot(info, [t1]);
+      expect(snap.activeCount).assertEqual(1);
+      expect(snap.totalCount).assertEqual(1);
+      expect(snap.topTaskName).assertEqual('Ubuntu 24.04 LTS');
+      expect(snap.topTaskProgress).assertEqual(64);
+      const reparsed: WidgetSnapshot = WidgetDataHelper.parseSnapshot(JSON.stringify(snap));
+      expect(reparsed.topTaskProgress).assertEqual(64);
     });
   });
 }
