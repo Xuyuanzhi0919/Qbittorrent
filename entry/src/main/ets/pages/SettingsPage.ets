@@ -1,3 +1,7 @@
+import { curves } from '@kit.ArkUI';
+import { hdsEffect } from '@kit.UIDesignKit';
+import { vibrator } from '@kit.SensorServiceKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { ConnectionManager } from '../service/ConnectionManager';
 import { QbittorrentService } from '../service/QbittorrentService';
 import { ServerConfig } from '../model/ServerConfig';
@@ -22,16 +26,43 @@ export struct SettingsPage {
   @State @Watch('onAnySheetChanged') showServerListSheet: boolean = false;
   @State savedServers: ServerConfig[] = [];
   @State isSwitchingServer: boolean = false;
+  @State pollingBarWidth: number = 0;
+  @State ambientBreath: boolean = false;
+  @State contentOpacity: number = 0;
+  @State contentOffsetY: number = 14;
   private actionMessageTimer: number = -1;
   private readonly pollingOptions: number[] = [1000, 2000, 5000, 10000];
 
   async aboutToAppear(): Promise<void> {
     this.syncConnectionDisplay();
+    this.getUIContext().animateTo({ curve: curves.springMotion(0.38, 0.82) }, () => {
+      this.contentOpacity = 1;
+      this.contentOffsetY = 0;
+    });
+    this.ambientBreath = true;
     const store: PreferencesStore = PreferencesStore.getInstance();
     this.pollingInterval = await store.loadPollingInterval();
     AppStorage.setOrCreate('pollingInterval', this.pollingInterval);
     this.savedServers = await this.connectionManager.refreshSavedServers();
     await this.loadServerVersions();
+  }
+
+  private triggerHaptic(): void {
+    try {
+      vibrator.startVibration(
+        { type: 'preset', effectId: 'haptic.effect.soft', count: 1 },
+        { usage: 'touch' }
+      ).catch((_err: BusinessError) => {
+        // Ignore on unsupported devices
+      });
+    } catch (_err) {
+      // Ignore
+    }
+  }
+
+  private getSelectedPollingIndex(): number {
+    const idx: number = this.pollingOptions.indexOf(this.pollingInterval);
+    return idx >= 0 ? idx : 2;
   }
 
   private onConnectionStateChanged(): void {
@@ -165,8 +196,46 @@ export struct SettingsPage {
     return this.isConnected ? '已连接' : '未连接';
   }
 
+  @Builder
+  private ambientPageBackground() {
+    Stack() {
+      Column()
+        .width('100%')
+        .height('100%')
+        .linearGradient({
+          angle: 165,
+          colors: [
+            [$r('app.color.page_gradient_top'), 0],
+            [$r('app.color.page_gradient_mid'), 0.24],
+            [$r('app.color.page_background'), 0.65]
+          ]
+        })
+
+      Row()
+        .width(240)
+        .height(240)
+        .borderRadius(120)
+        .backgroundColor($r('app.color.login_decor_primary'))
+        .opacity(this.ambientBreath ? 0.50 : 0.26)
+        .scale({ x: this.ambientBreath ? 1.10 : 0.94, y: this.ambientBreath ? 1.10 : 0.94 })
+        .blur(74)
+        .position({ x: '50%', y: -65 })
+        .animation({
+          duration: 4400,
+          curve: Curve.EaseInOut,
+          iterations: -1,
+          playMode: PlayMode.Alternate
+        })
+    }
+    .width('100%')
+    .height('100%')
+    .hitTestBehavior(HitTestMode.None)
+  }
+
   build() {
     Stack() {
+      this.ambientPageBackground()
+
       Scroll() {
         Column({ space: 12 }) {
           if (this.actionMessage.length > 0) {
@@ -177,14 +246,16 @@ export struct SettingsPage {
 
           this.statusCard()
 
+          this.toolsGroup()
           this.pollingGroup()
           this.aboutGroup()
           this.disconnectArea()
-          this.toolsGroup()
           Blank().height(this.rootTabBarReserveHeight + 14)
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 56 })
+        .opacity(this.contentOpacity)
+        .translate({ y: this.contentOffsetY })
       }
       .align(Alignment.Top).scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
@@ -234,30 +305,38 @@ export struct SettingsPage {
   @Builder
   headerSection() {
     Row() {
-      Text('我的').fontSize(26).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+      Text('我的').fontSize(26).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).letterSpacing(-0.4)
       Blank()
       Row({ space: 6 }) {
         if (this.isConnected) {
-          Image($r('app.media.tp_online')).width(8).height(8)
+          Row()
+            .width(8).height(8).borderRadius(4)
+            .backgroundColor($r('app.color.success_color'))
+            .opacity(this.ambientBreath ? 1 : 0.45)
+            .animation({ duration: 1500, curve: Curve.EaseInOut, iterations: -1, playMode: PlayMode.Alternate })
         } else {
-          Circle().width(8).height(8).fill(this.getStatusColor())
+          Row().width(8).height(8).borderRadius(4).backgroundColor(this.getStatusColor())
         }
-        Text(this.getStatusText()).fontSize(12).fontColor($r('app.color.text_primary'))
+        Text(this.getStatusText()).fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
       }
-      .height(28).padding({ left: 12, right: 12 }).backgroundColor($r('app.color.card_background')).borderRadius(20)
+      .height(30).padding({ left: 12, right: 12 }).backgroundColor($r('app.color.card_background')).borderRadius(999)
       .border({ width: 1, color: $r('app.color.dashboard_border') })
     }
-    .width('100%').height(37)
+    .width('100%').height(38)
   }
 
   @Builder
   statusCard() {
     Row({ space: 12 }) {
       Row() {
-        Image($r('app.media.tp_profile')).width(22).height(22)
+        SymbolGlyph($r('sys.symbol.person'))
+          .fontSize(22)
+          .fontColor([Color.White])
       }
       .width(48).height(48).justifyContent(FlexAlign.Center)
-      .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(16)
+      .linearGradient({ angle: 135, colors: [['#0A59F7', 0], ['#3B82F6', 1]] })
+      .borderRadius(16)
+      .shadow({ radius: 12, color: '#300A59F7', offsetY: 4 })
       Column({ space: 3 }) {
         Text('qBittorrent 账户').fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
         Text(`${this.getAccountText()} · ${this.getServerAddressText().replace(/^https?:\/\//, '')}`)
@@ -265,18 +344,30 @@ export struct SettingsPage {
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .alignItems(HorizontalAlign.Start).layoutWeight(1)
-      .onClick(() => { this.openServerConfig(); })
-      Text('管理').fontSize(12).fontColor($r('app.color.accent_color'))
+      .onClick(() => {
+        this.triggerHaptic();
+        this.openServerConfig();
+      })
+      Text('切换节点').fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
         .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(99)
-        .padding({ left: 12, right: 12, top: 6, bottom: 6 }).onClick(() => {
+        .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+        .onClick(() => {
+        this.triggerHaptic();
         this.connectionManager.refreshSavedServers().then((list: ServerConfig[]) => {
           this.savedServers = list;
           this.showServerListSheet = true;
         });
       })
     }
-    .width('100%').padding(16).backgroundColor($r('app.color.card_background')).borderRadius(20)
+    .width('100%').padding(16).backgroundColor($r('app.color.card_background')).borderRadius(22)
     .border({ width: 1, color: $r('app.color.dashboard_border') })
+    .shadow({ radius: 14, color: $r('app.color.dashboard_shadow'), offsetY: 5 })
+    .visualEffect(
+      new hdsEffect.HdsEffectBuilder()
+        .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+        .buildEffect()
+    )
   }
 
   @Builder
@@ -315,7 +406,11 @@ export struct SettingsPage {
     .width('100%')
     .padding({ left: 14, right: 14, top: 14, bottom: 14 })
     .alignItems(VerticalAlign.Center)
-    .onClick(action)
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+    .onClick(() => {
+      this.triggerHaptic();
+      action();
+    })
   }
 
   @Builder
@@ -330,24 +425,53 @@ export struct SettingsPage {
         Text(this.getPollingLabel()).fontSize(13).fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.accent_color'))
       }
-      Row({ space: 8 }) {
-        ForEach(this.pollingOptions, (ms: number) => {
-          Text(`${Math.floor(ms / 1000)}s`).fontSize(12).fontWeight(FontWeight.Bold)
-            .fontColor(this.pollingInterval === ms ? Color.White : $r('app.color.text_secondary'))
-            .height(32).layoutWeight(1).textAlign(TextAlign.Center).borderRadius(99)
-            .backgroundColor(this.pollingInterval === ms ? $r('app.color.accent_color') : $r('app.color.dashboard_surface_muted'))
-            .onClick(() => { this.savePollingInterval(ms); })
-        }, (ms: number) => ms.toString())
+      Stack({ alignContent: Alignment.Start }) {
+        if (this.pollingBarWidth > 0) {
+          Row()
+            .width((this.pollingBarWidth - 8) / 4)
+            .height(32)
+            .borderRadius(99)
+            .linearGradient({ angle: 110, colors: [['#0A59F7', 0], ['#2563EB', 1]] })
+            .shadow({ radius: 10, color: '#2E0A59F7', offsetY: 3 })
+            .translate({ x: this.getSelectedPollingIndex() * ((this.pollingBarWidth - 8) / 4) })
+            .animation({ curve: curves.springMotion(0.32, 0.78) })
+        }
+        Row() {
+          ForEach(this.pollingOptions, (ms: number) => {
+            Text(`${Math.floor(ms / 1000)}s`).fontSize(12).fontWeight(FontWeight.Bold)
+              .fontColor(this.pollingInterval === ms ? Color.White : $r('app.color.text_secondary'))
+              .height(32).layoutWeight(1).textAlign(TextAlign.Center).borderRadius(99)
+              .animation({ duration: 200, curve: Curve.FastOutSlowIn })
+              .onClick(() => {
+                this.triggerHaptic();
+                this.savePollingInterval(ms);
+              })
+          }, (ms: number) => ms.toString())
+        }
+        .width('100%')
       }
+      .width('100%')
+      .height(40)
+      .padding(4)
+      .borderRadius(99)
+      .backgroundColor($r('app.color.dashboard_surface_muted'))
+      .onAreaChange((_old: Area, area: Area) => {
+        this.pollingBarWidth = area.width as number;
+      })
     }
-    .width('100%').padding(16).backgroundColor($r('app.color.card_background')).borderRadius(20)
+    .width('100%').padding(16).backgroundColor($r('app.color.card_background')).borderRadius(22)
     .border({ width: 1, color: $r('app.color.dashboard_border') })
+    .visualEffect(
+      new hdsEffect.HdsEffectBuilder()
+        .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+        .buildEffect()
+    )
   }
 
   @Builder
   toolsGroup() {
     Column() {
-      this.settingsRow('RSS 订阅管理', '自动追更与一键推送', $r('sys.symbol.link'), () => {
+      this.settingsRow('RSS 自动追更', '订阅管理、关键词匹配与剧集过滤', $r('sys.symbol.link'), () => {
         AppService.pushPage('RssFeeds');
       })
 
@@ -355,26 +479,30 @@ export struct SettingsPage {
         .color($r('app.color.dashboard_border_soft'))
         .margin({ left: 52 })
 
-      this.settingsRow('内置种子搜索', '调用服务端搜索插件', $r('sys.symbol.magnifyingglass'), () => {
+      this.settingsRow('内置种子搜索', '调用服务端搜索插件一键推送', $r('sys.symbol.magnifyingglass'), () => {
         AppService.pushPage('TorrentSearch');
       })
     }
     .width('100%')
     .backgroundColor($r('app.color.card_background'))
-    .backdropBlur(22)
     .border({ width: 1, color: $r('app.color.dashboard_border') })
-    .borderRadius(24)
+    .borderRadius(22)
     .clip(true)
+    .visualEffect(
+      new hdsEffect.HdsEffectBuilder()
+        .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+        .buildEffect()
+    )
   }
 
   @Builder
   aboutGroup() {
     Column({ space: 12 }) {
-      this.infoRow('应用版本', 'v1.0.2')
+      this.infoRow('应用版本', 'v1.1.0')
       this.infoRow('qBittorrent 版本', this.serverVersion || '--')
       this.infoRow('WebUI API', this.webApiVersion || '--')
     }
-    .width('100%').padding(16).backgroundColor($r('app.color.card_background')).borderRadius(20)
+    .width('100%').padding(16).backgroundColor($r('app.color.card_background')).borderRadius(22)
     .border({ width: 1, color: $r('app.color.dashboard_border') })
   }
 
@@ -391,14 +519,16 @@ export struct SettingsPage {
   @Builder
   disconnectArea() {
     Text(this.isDisconnecting ? '断开中…' : '断开当前服务器')
-      .width('100%').height(45).textAlign(TextAlign.Center).fontSize(14).fontWeight(FontWeight.Bold)
+      .width('100%').height(46).textAlign(TextAlign.Center).fontSize(14).fontWeight(FontWeight.Bold)
       .fontColor($r('app.color.error_color')).backgroundColor($r('app.color.error_bg')).borderRadius(99)
-    .onClick(() => {
-      if (this.isDisconnecting) {
-        return;
-      }
-      this.showDisconnectConfirm = true;
-    })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.97 })
+      .onClick(() => {
+        if (this.isDisconnecting) {
+          return;
+        }
+        this.triggerHaptic();
+        this.showDisconnectConfirm = true;
+      })
   }
 
   @Builder

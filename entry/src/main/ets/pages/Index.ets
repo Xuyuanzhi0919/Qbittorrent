@@ -72,6 +72,7 @@ struct Index {
     AppStorage.setOrCreate('downloadTabScrollToTopToken', 0);
     AppStorage.setOrCreate('torrentListRefreshToken', 0);
     AppStorage.setOrCreate('rootTabBarReserveHeight', 0);
+    AppStorage.setOrCreate('topAvoidHeight', 48);
     AppStorage.setOrCreate('showRootTabBar', true);
     AppStorage.setOrCreate('isAppForeground', true);
     AppStorage.setOrCreate('pollingInterval', AppConstants.DEFAULT_POLLING_INTERVAL);
@@ -83,15 +84,25 @@ struct Index {
   }
 
   private async getBottomAvoidArea(): Promise<void> {
+    const uiContext = this.getUIContext();
     try {
+      const hostContext = uiContext.getHostContext();
       const mainWindow: window.Window = window.findWindow('MainWindow') ??
-        await window.getLastWindow(getContext(this));
-      const avoidArea: window.AvoidArea = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR);
-      this.bottomAvoidHeight = px2vp(avoidArea.bottomRect.height);
+        await window.getLastWindow(hostContext);
+      const navAvoid: window.AvoidArea = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR);
+      this.bottomAvoidHeight = uiContext.px2vp(navAvoid.bottomRect.height);
+
+      const sysAvoid: window.AvoidArea = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
+      const cutoutAvoid: window.AvoidArea = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT);
+      const sysTopVp: number = uiContext.px2vp(sysAvoid.topRect.height);
+      const cutoutTopVp: number = uiContext.px2vp(cutoutAvoid.topRect.top + cutoutAvoid.topRect.height);
+      const safeTopVp: number = Math.max(44, sysTopVp, cutoutTopVp);
+      AppStorage.setOrCreate('topAvoidHeight', safeTopVp);
     } catch (err) {
       hilog.warn(AppConstants.LOG_DOMAIN, AppConstants.LOG_TAG,
-        `Failed to get bottom avoid area: ${JSON.stringify(err)}`);
+        `Failed to get avoid area: ${JSON.stringify(err)}`);
       this.bottomAvoidHeight = 28;
+      AppStorage.setOrCreate('topAvoidHeight', 48);
     }
     AppStorage.setOrCreate('rootTabBarReserveHeight', Math.max(18, this.bottomAvoidHeight) + 60);
   }

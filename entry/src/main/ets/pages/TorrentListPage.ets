@@ -24,7 +24,7 @@ export struct TorrentListPage {
   private readonly sortLabels: string[] = ['按速率', '最近添加', '剩余时间', '按大小'];
   private readonly sortValues: string[] = ['dlspeed', 'added_on', 'eta', 'size'];
 
-  @State torrents: TorrentInfo[] = [];
+  @Provide('liveTorrents') torrents: TorrentInfo[] = [];
   @State selectedTab: number = 0;
   @State currentSort: string = 'dlspeed';
   @State searchQuery: string = '';
@@ -34,8 +34,8 @@ export struct TorrentListPage {
   @State isRefreshing: boolean = false;
   @State isPullRefreshing: boolean = false;
   @State showFilterPanel: boolean = false;
-  @State selectionMode: boolean = false;
-  @State selectedHashes: string[] = [];
+  @Provide('listSelectionMode') selectionMode: boolean = false;
+  @Provide('listSelectedHashes') selectedHashes: string[] = [];
   @State @Watch('onAnySheetChanged') showBulkActionSheet: boolean = false;
   @State pendingBulkAction: string = '';
   @State actionMessage: string = '';
@@ -67,6 +67,7 @@ export struct TorrentListPage {
   private readonly showHeaderThreshold: number = 6;
   private hasQueuedRefresh: boolean = false;
   private queuedRefreshFromPull: boolean = false;
+  private isContextMenuOpen: boolean = false;
   private pollingTimer: number = -1;
 
   aboutToAppear(): void {
@@ -140,7 +141,9 @@ export struct TorrentListPage {
     if (this.pollingTimer === -1) {
       const interval: number = this.pollingInterval >= 1000 ? this.pollingInterval : AppConstants.DEFAULT_POLLING_INTERVAL;
       this.pollingTimer = setInterval(() => {
-        this.refreshData(false);
+        if (!this.isContextMenuOpen) {
+          this.refreshData(false);
+        }
       }, interval);
     }
   }
@@ -675,8 +678,9 @@ export struct TorrentListPage {
   }
 
   private getTorrentRenderKey(torrent: TorrentInfo): string {
-    // ForEach retains the object captured by a row until its key changes.
-    return `${torrent.hash}:${torrent.state}:${torrent.name}:${torrent.progress}:${torrent.dlspeed}:${torrent.upspeed}:${torrent.eta}:${torrent.size}`;
+    // Keep stable hash key so periodic refreshes update TorrentListItem via @Consume
+    // without destroying ListItem (preserving open context menus and swipe actions).
+    return torrent.hash;
   }
 
   private getQueueTotalDownloadSpeed(): number {
@@ -823,8 +827,6 @@ export struct TorrentListPage {
                 ListItem() {
                   TorrentListItem({
                     torrent: torrent,
-                    selectionMode: this.selectionMode,
-                    isSelected: this.isSelected(torrent.hash),
                     onItemClick: (hash: string) => {
                       this.openTorrent(hash);
                     },
@@ -832,7 +834,14 @@ export struct TorrentListPage {
                       this.toggleSelection(hash);
                     }
                   })
-                  .bindContextMenu(this.torrentContextMenu(torrent), ResponseType.LongPress)
+                  .bindContextMenu(this.torrentContextMenu(torrent), ResponseType.LongPress, {
+                    onAppear: () => {
+                      this.isContextMenuOpen = true;
+                    },
+                    onDisappear: () => {
+                      this.isContextMenuOpen = false;
+                    }
+                  })
                 }
                 .swipeAction({
                   end: {
@@ -1602,8 +1611,6 @@ export struct TorrentListPage {
           ForEach(this.getVisibleTorrents(), (torrent: TorrentInfo) => {
             TorrentListItem({
               torrent: torrent,
-              selectionMode: this.selectionMode,
-              isSelected: this.isSelected(torrent.hash),
               onItemClick: (hash: string) => {
                 this.openTorrent(hash);
               },

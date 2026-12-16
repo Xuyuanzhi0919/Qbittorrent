@@ -7,17 +7,34 @@ import { FormatUtils } from '../common/utils/FormatUtils';
 @Component
 export struct TorrentListItem {
   @Prop torrent: TorrentInfo = new TorrentInfo();
-  @Prop selectionMode: boolean = false;
-  @Prop isSelected: boolean = false;
+  @Consume('liveTorrents') liveTorrents: TorrentInfo[];
+  @Consume('listSelectionMode') selectionMode: boolean;
+  @Consume('listSelectedHashes') selectedHashes: string[];
   @State isPressed: boolean = false;
   onItemClick?: (hash: string) => void;
   onToggleSelect?: (hash: string) => void;
 
-  private getFirstTag(): string {
-    if (!this.torrent.tags || this.torrent.tags.trim().length === 0) {
+  private isItemSelected(): boolean {
+    return this.selectedHashes.includes(this.torrent.hash);
+  }
+
+  private getLiveTorrent(): TorrentInfo {
+    const hash: string = this.torrent.hash;
+    if (hash.length > 0 && this.liveTorrents && this.liveTorrents.length > 0) {
+      for (const item of this.liveTorrents) {
+        if (item.hash === hash) {
+          return item;
+        }
+      }
+    }
+    return this.torrent;
+  }
+
+  private getFirstTag(t: TorrentInfo): string {
+    if (!t.tags || t.tags.trim().length === 0) {
       return '';
     }
-    const parts: string[] = this.torrent.tags.split(',');
+    const parts: string[] = t.tags.split(',');
     for (const p of parts) {
       const trimmed: string = p.trim();
       if (trimmed.length > 0) {
@@ -32,7 +49,7 @@ export struct TorrentListItem {
       Row({ space: 8 }) {
         if (this.selectionMode) {
           Row() {
-            if (this.isSelected) {
+            if (this.isItemSelected()) {
               SymbolGlyph($r('sys.symbol.checkmark'))
                 .fontSize(11)
                 .fontColor([Color.White])
@@ -43,7 +60,7 @@ export struct TorrentListItem {
           .height(20)
           .justifyContent(FlexAlign.Center)
           .borderRadius(10)
-          .backgroundColor(this.isSelected ? $r('app.color.accent_color') : Color.Transparent)
+          .backgroundColor(this.isItemSelected() ? $r('app.color.accent_color') : Color.Transparent)
           .border({ width: 1.5, color: $r('app.color.accent_color') })
           .animation({ curve: curves.springMotion(0.32, 0.78) })
           .transition(
@@ -52,7 +69,7 @@ export struct TorrentListItem {
           )
         }
 
-        Text(this.torrent.name)
+        Text(this.getLiveTorrent().name)
           .layoutWeight(1)
           .fontSize(14)
           .fontWeight(FontWeight.Bold)
@@ -60,15 +77,15 @@ export struct TorrentListItem {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-        TorrentBadge({ torrent: this.torrent })
+        TorrentBadge({ torrent: this.getLiveTorrent() })
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
-      if (this.torrent.category.length > 0 || this.getFirstTag().length > 0) {
+      if (this.getLiveTorrent().category.length > 0 || this.getFirstTag(this.getLiveTorrent()).length > 0) {
         Row({ space: 6 }) {
-          if (this.torrent.category.length > 0) {
-            Text(this.torrent.category)
+          if (this.getLiveTorrent().category.length > 0) {
+            Text(this.getLiveTorrent().category)
               .fontSize(10)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.accent_color'))
@@ -78,8 +95,8 @@ export struct TorrentListItem {
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
-          if (this.getFirstTag().length > 0) {
-            Text(`#${this.getFirstTag()}`)
+          if (this.getFirstTag(this.getLiveTorrent()).length > 0) {
+            Text(`#${this.getFirstTag(this.getLiveTorrent())}`)
               .fontSize(10)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.text_secondary'))
@@ -93,24 +110,28 @@ export struct TorrentListItem {
         .width('100%')
       }
 
-      ProgressBar({ progress: this.torrent.progress, barHeight: 6, paused: this.torrent.isPaused() })
+      ProgressBar({
+        progress: this.getLiveTorrent().progress,
+        barHeight: 6,
+        paused: this.getLiveTorrent().isPaused()
+      })
 
       Row({ space: 10 }) {
-        Text(`${this.getProgressPercent().toFixed(0)}%`)
+        Text(`${this.getProgressPercent(this.getLiveTorrent()).toFixed(0)}%`)
           .fontSize(12)
           .fontWeight(FontWeight.Bold)
-          .fontColor(this.torrent.isCompleted() ? $r('app.color.success_color') : $r('app.color.accent_color'))
+          .fontColor(this.getLiveTorrent().isCompleted() ? $r('app.color.success_color') : $r('app.color.accent_color'))
 
-        Text(`↓ ${FormatUtils.formatSpeed(this.torrent.dlspeed)}`)
+        Text(`↓ ${FormatUtils.formatSpeed(this.getLiveTorrent().dlspeed)}`)
           .fontSize(12)
-          .fontWeight(this.torrent.dlspeed > 0 ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(this.torrent.dlspeed > 0 ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
+          .fontWeight(this.getLiveTorrent().dlspeed > 0 ? FontWeight.Medium : FontWeight.Normal)
+          .fontColor(this.getLiveTorrent().dlspeed > 0 ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
 
-        Text(`↑ ${FormatUtils.formatSpeed(this.torrent.upspeed)}`)
+        Text(`↑ ${FormatUtils.formatSpeed(this.getLiveTorrent().upspeed)}`)
           .fontSize(12)
-          .fontColor(this.torrent.upspeed > 0 ? $r('app.color.upload_color') : $r('app.color.text_hint'))
+          .fontColor(this.getLiveTorrent().upspeed > 0 ? $r('app.color.upload_color') : $r('app.color.text_hint'))
 
-        Text(this.getEtaOrSizeText())
+        Text(this.getEtaOrSizeText(this.getLiveTorrent()))
           .fontSize(11)
           .fontColor($r('app.color.text_hint'))
           .layoutWeight(1)
@@ -123,14 +144,14 @@ export struct TorrentListItem {
     .width('100%')
     .padding({ left: 16, right: 16, top: 14, bottom: 14 })
     .borderRadius(20)
-    .backgroundColor(this.isSelected ? $r('app.color.download_selected_bg') : $r('app.color.card_background'))
+    .backgroundColor(this.isItemSelected() ? $r('app.color.download_selected_bg') : $r('app.color.card_background'))
     .border({
-      width: this.isSelected ? 1.5 : 1,
-      color: this.isSelected ? $r('app.color.accent_color') : $r('app.color.dashboard_border')
+      width: this.isItemSelected() ? 1.5 : 1,
+      color: this.isItemSelected() ? $r('app.color.accent_color') : $r('app.color.dashboard_border')
     })
     .shadow({
-      radius: this.isSelected ? 14 : 10,
-      color: this.isSelected ? '#240A59F7' : $r('app.color.dashboard_shadow'),
+      radius: this.isItemSelected() ? 14 : 10,
+      color: this.isItemSelected() ? '#240A59F7' : $r('app.color.dashboard_shadow'),
       offsetY: 4
     })
     .animation({ duration: 200, curve: Curve.FastOutSlowIn })
@@ -163,15 +184,15 @@ export struct TorrentListItem {
     })
   }
 
-  private getEtaOrSizeText(): string {
-    if (this.torrent.isDownloading() && this.torrent.eta > 0 && this.torrent.eta < 8640000) {
-      return '剩余 ' + FormatUtils.formatEta(this.torrent.eta);
+  private getEtaOrSizeText(t: TorrentInfo): string {
+    if (t.isDownloading() && t.eta > 0 && t.eta < 8640000) {
+      return '剩余 ' + FormatUtils.formatEta(t.eta);
     }
-    return FormatUtils.formatFileSize(this.torrent.size);
+    return FormatUtils.formatFileSize(t.size);
   }
 
-  private getProgressPercent(): number {
-    const percent: number = this.torrent.progress * 100;
+  private getProgressPercent(t: TorrentInfo): number {
+    const percent: number = t.progress * 100;
     if (percent <= 0) {
       return 0;
     }
