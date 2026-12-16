@@ -1,4 +1,8 @@
-import { iconTint } from '../components/PageHeading';
+import { curves } from '@kit.ArkUI';
+import { hdsEffect } from '@kit.UIDesignKit';
+import { vibrator } from '@kit.SensorServiceKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { FormatUtils } from '../common/utils/FormatUtils';
 import { QbittorrentService } from '../service/QbittorrentService';
 import { TorrentInfo } from '../model/TorrentInfo';
 import { TorrentListItem } from '../components/TorrentListItem';
@@ -52,6 +56,13 @@ export struct TorrentListPage {
   @State bulkShareRatioInput: string = '-2';
   @State bulkShareTimeInput: string = '-2';
   @State isSavingShareLimit: boolean = false;
+  @State searchFocused: boolean = false;
+  @State filterIconTick: number = 0;
+  @State multiIconTick: number = 0;
+  @State segmentBarWidth: number = 0;
+  @State ambientBreath: boolean = false;
+  @State contentOpacity: number = 0;
+  @State contentOffsetY: number = 14;
   private readonly hideHeaderThreshold: number = 28;
   private readonly showHeaderThreshold: number = 6;
   private hasQueuedRefresh: boolean = false;
@@ -63,6 +74,24 @@ export struct TorrentListPage {
     this.refreshCategories();
     this.refreshTags();
     this.startAutoRefresh();
+    this.getUIContext().animateTo({ curve: curves.springMotion(0.38, 0.82) }, () => {
+      this.contentOpacity = 1;
+      this.contentOffsetY = 0;
+    });
+    this.ambientBreath = true;
+  }
+
+  private triggerHaptic(): void {
+    try {
+      vibrator.startVibration(
+        { type: 'preset', effectId: 'haptic.effect.soft', count: 1 },
+        { usage: 'touch' }
+      ).catch((_err: BusinessError) => {
+        // Ignore on unsupported hardware
+      });
+    } catch (_err) {
+      // Ignore
+    }
   }
 
   aboutToDisappear(): void {
@@ -650,17 +679,104 @@ export struct TorrentListPage {
     return `${torrent.hash}:${torrent.state}:${torrent.name}:${torrent.progress}:${torrent.dlspeed}:${torrent.upspeed}:${torrent.eta}:${torrent.size}`;
   }
 
+  private getQueueTotalDownloadSpeed(): number {
+    let total: number = 0;
+    for (const t of this.torrents) {
+      total += Math.max(0, t.dlspeed);
+    }
+    return total;
+  }
+
+  private getQueueTotalUploadSpeed(): number {
+    let total: number = 0;
+    for (const t of this.torrents) {
+      total += Math.max(0, t.upspeed);
+    }
+    return total;
+  }
+
+  private async handleQuickToggleTorrent(torrent: TorrentInfo): Promise<void> {
+    this.triggerHaptic();
+    const ok: boolean = torrent.isPaused()
+      ? await this.service.resumeTorrents([torrent.hash])
+      : await this.service.pauseTorrents([torrent.hash]);
+    this.actionMessage = ok
+      ? (torrent.isPaused() ? `已继续：${torrent.name}` : `已暂停：${torrent.name}`)
+      : '操作失败，请稍后重试';
+    if (ok) {
+      await this.refreshData(false);
+    }
+  }
+
+  private async handleQuickReannounce(torrent: TorrentInfo): Promise<void> {
+    this.triggerHaptic();
+    const ok: boolean = await this.service.reannounceTorrents([torrent.hash]);
+    this.actionMessage = ok ? '已向 Tracker 重新汇报' : '重新汇报失败';
+  }
+
+  private async handleQuickRecheck(torrent: TorrentInfo): Promise<void> {
+    this.triggerHaptic();
+    const ok: boolean = await this.service.recheckTorrents([torrent.hash]);
+    this.actionMessage = ok ? '已开始强制校验文件' : '发起校验失败';
+  }
+
+  private requestSingleDelete(torrent: TorrentInfo): void {
+    this.triggerHaptic();
+    this.selectionMode = true;
+    this.selectedHashes = [torrent.hash];
+    this.pendingBulkAction = 'delete';
+    this.showBulkActionSheet = true;
+  }
+
   private openTorrent(hash: string): void {
     AppService.pushPage('TorrentDetail', hash);
   }
 
+  @Builder
+  private ambientPageBackground() {
+    Stack() {
+      Column()
+        .width('100%')
+        .height('100%')
+        .linearGradient({
+          angle: 165,
+          colors: [
+            [$r('app.color.page_gradient_top'), 0],
+            [$r('app.color.page_gradient_mid'), 0.24],
+            [$r('app.color.page_background'), 0.65]
+          ]
+        })
+
+      Row()
+        .width(240)
+        .height(240)
+        .borderRadius(120)
+        .backgroundColor($r('app.color.login_decor_primary'))
+        .opacity(this.ambientBreath ? 0.50 : 0.26)
+        .scale({ x: this.ambientBreath ? 1.10 : 0.94, y: this.ambientBreath ? 1.10 : 0.94 })
+        .blur(74)
+        .position({ x: '50%', y: -65 })
+        .animation({
+          duration: 4400,
+          curve: Curve.EaseInOut,
+          iterations: -1,
+          playMode: PlayMode.Alternate
+        })
+    }
+    .width('100%')
+    .height('100%')
+    .hitTestBehavior(HitTestMode.None)
+  }
+
   build() {
     Stack() {
+      this.ambientPageBackground()
+
       Column({ space: 0 }) {
         Column() {
           Column({ space: 12 }) {
             this.headerSection()
-
+            this.queueSummaryStrip()
             if (this.actionMessage.length > 0) {
               this.actionBanner()
             }
@@ -689,20 +805,62 @@ export struct TorrentListPage {
         })
 
         Refresh({ refreshing: $$this.isPullRefreshing }) {
-          Scroll(this.contentScroller) {
-            Column({ space: 12 }) {
-              this.listSection()
-
-              Blank()
-                .height(this.rootTabBarReserveHeight)
+          List({ space: 12, scroller: this.contentScroller }) {
+            if (this.torrents.length === 0 && !this.isLoading) {
+              ListItem() {
+                this.emptyQueueSection()
+              }
+            } else if (this.getVisibleTorrents().length === 0 && !this.isLoading) {
+              ListItem() {
+                this.emptyResultSection()
+              }
+            } else if (this.isLoading && this.torrents.length === 0) {
+              ListItem() {
+                this.loadingQueueSection()
+              }
+            } else {
+              ForEach(this.getVisibleTorrents(), (torrent: TorrentInfo) => {
+                ListItem() {
+                  TorrentListItem({
+                    torrent: torrent,
+                    selectionMode: this.selectionMode,
+                    isSelected: this.isSelected(torrent.hash),
+                    onItemClick: (hash: string) => {
+                      this.openTorrent(hash);
+                    },
+                    onToggleSelect: (hash: string) => {
+                      this.toggleSelection(hash);
+                    }
+                  })
+                  .bindContextMenu(this.torrentContextMenu(torrent), ResponseType.LongPress)
+                }
+                .swipeAction({
+                  end: {
+                    builder: () => {
+                      this.swipeActionButtons(torrent);
+                    }
+                  }
+                })
+                .transition(
+                  TransitionEffect.asymmetric(
+                    TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut })
+                      .combine(TransitionEffect.translate({ y: 14 }))
+                      .combine(TransitionEffect.scale({ x: 0.97, y: 0.97 })),
+                    TransitionEffect.OPACITY.animation({ duration: 160, curve: Curve.EaseIn })
+                      .combine(TransitionEffect.scale({ x: 0.96, y: 0.96 }))
+                  )
+                )
+              }, (torrent: TorrentInfo) => this.getTorrentRenderKey(torrent))
             }
-            .width('100%')
-            .padding({ left: 16, right: 16, top: 0, bottom: 0 })
+
+            ListItem() {
+              Row().width('100%').height(this.rootTabBarReserveHeight + 16)
+            }
           }
           .scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.Spring)
-          .align(Alignment.Top)
-          .onDidScroll((_xOffset: number, _yOffset: number) => {
+          .padding({ left: 16, right: 16, top: 0, bottom: 0 })
+          .onDidScroll((_scrollOffset: number, _scrollState: ScrollState) => {
             this.updateHeaderVisibility();
           })
           .width('100%')
@@ -718,8 +876,10 @@ export struct TorrentListPage {
       }
       .width('100%')
       .height('100%')
+      .opacity(this.contentOpacity)
+      .translate({ y: this.contentOffsetY })
       .blur(this.showBulkActionSheet || this.showCategoryMgmtSheet || this.showSetCategorySheet ||
-        this.showTagMgmtSheet || this.showSetTagSheet ? 16 : 0)
+        this.showTagMgmtSheet || this.showSetTagSheet || this.showShareLimitSheet ? 16 : 0)
       .animation({ duration: 220, curve: Curve.EaseOut })
 
       Column() {
@@ -733,9 +893,15 @@ export struct TorrentListPage {
           }
           .width(44)
           .height(44)
-          .backgroundColor($r('app.color.accent_color'))
+          .linearGradient({ angle: 135, colors: [['#0A59F7', 0], ['#2563EB', 1]] })
           .borderRadius(999)
           .shadow({ radius: 20, color: '#2563EB40', offsetX: 0, offsetY: 6 })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
+          .visualEffect(
+            new hdsEffect.HdsEffectBuilder()
+              .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+              .buildEffect()
+          )
           .margin({ right: 20, bottom: this.rootTabBarReserveHeight + 16 })
           .transition(
             TransitionEffect.asymmetric(
@@ -811,63 +977,244 @@ export struct TorrentListPage {
   }
 
   @Builder
+  queueSummaryStrip() {
+    Row({ space: 10 }) {
+      Row({ space: 12 }) {
+        Row({ space: 4 }) {
+          SymbolGlyph($r('sys.symbol.arrow_down'))
+            .fontSize(12)
+            .fontColor([$r('app.color.accent_color')])
+            .symbolEffect(new PulseSymbolEffect(), this.getQueueTotalDownloadSpeed() > 0)
+          Text(FormatUtils.formatSpeed(this.getQueueTotalDownloadSpeed()))
+            .fontSize(12)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary'))
+        }
+        Row({ space: 4 }) {
+          SymbolGlyph($r('sys.symbol.arrow_up'))
+            .fontSize(12)
+            .fontColor([$r('app.color.upload_color')])
+            .symbolEffect(new PulseSymbolEffect(), this.getQueueTotalUploadSpeed() > 0)
+          Text(FormatUtils.formatSpeed(this.getQueueTotalUploadSpeed()))
+            .fontSize(12)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_secondary'))
+        }
+      }
+      .layoutWeight(1)
+
+      Row({ space: 4 }) {
+        SymbolGlyph($r('sys.symbol.plus'))
+          .fontSize(12)
+          .fontColor([Color.White])
+        Text('新建')
+          .fontSize(11)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Color.White)
+      }
+      .height(26)
+      .padding({ left: 10, right: 11 })
+      .borderRadius(999)
+      .linearGradient({ angle: 110, colors: [['#0A59F7', 0], ['#2563EB', 1]] })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+      .onClick(() => {
+        this.triggerHaptic();
+        AppService.pushPage('AddTorrent');
+      })
+    }
+    .width('100%')
+    .height(40)
+    .padding({ left: 14, right: 10 })
+    .borderRadius(14)
+    .backgroundColor($r('app.color.card_background'))
+    .border({ width: 1, color: $r('app.color.dashboard_border') })
+    .visualEffect(
+      new hdsEffect.HdsEffectBuilder()
+        .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+        .buildEffect()
+    )
+  }
+
+  @Builder
+  swipeActionButtons(torrent: TorrentInfo) {
+    Row({ space: 8 }) {
+      Column({ space: 3 }) {
+        SymbolGlyph(torrent.isPaused() ? $r('sys.symbol.play_fill') : $r('sys.symbol.pause_fill'))
+          .fontSize(16)
+          .fontColor([Color.White])
+        Text(torrent.isPaused() ? '继续' : '暂停')
+          .fontSize(10)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Color.White)
+      }
+      .width(60)
+      .height('100%')
+      .justifyContent(FlexAlign.Center)
+      .backgroundColor(torrent.isPaused() ? $r('app.color.accent_color') : $r('app.color.warning_color'))
+      .borderRadius(16)
+      .onClick(() => {
+        this.handleQuickToggleTorrent(torrent);
+      })
+
+      Column({ space: 3 }) {
+        SymbolGlyph($r('sys.symbol.trash'))
+          .fontSize(16)
+          .fontColor([Color.White])
+        Text('删除')
+          .fontSize(10)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Color.White)
+      }
+      .width(60)
+      .height('100%')
+      .justifyContent(FlexAlign.Center)
+      .backgroundColor($r('app.color.error_color'))
+      .borderRadius(16)
+      .onClick(() => {
+        this.requestSingleDelete(torrent);
+      })
+    }
+    .padding({ left: 8 })
+  }
+
+  @Builder
+  torrentContextMenu(torrent: TorrentInfo) {
+    Menu() {
+      MenuItem({ content: torrent.isPaused() ? '继续下载' : '暂停任务' })
+        .onClick(() => { this.handleQuickToggleTorrent(torrent); })
+      MenuItem({ content: '查看任务详情' })
+        .onClick(() => { this.openTorrent(torrent.hash); })
+      MenuItem({ content: '重新汇报 Tracker' })
+        .onClick(() => { this.handleQuickReannounce(torrent); })
+      MenuItem({ content: '强制校验文件' })
+        .onClick(() => { this.handleQuickRecheck(torrent); })
+      MenuItem({ content: '进入多选模式' })
+        .onClick(() => {
+          this.triggerHaptic();
+          this.selectionMode = true;
+          this.toggleSelection(torrent.hash);
+        })
+      MenuItem({ content: '删除任务' })
+        .contentFontColor($r('app.color.error_color'))
+        .onClick(() => { this.requestSingleDelete(torrent); })
+    }
+  }
+
+  @Builder
   headerSection() {
     Row({ space: 8 }) {
       Text('下载管理').fontSize(26).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).layoutWeight(1)
-        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).letterSpacing(-0.4)
       Row({ space: 5 }) {
-        Image($r('app.media.tp_filter')).width(14).height(14).supportSvg2(true).colorFilter(iconTint(this.darkMode))
-        Text('筛选').fontSize(12)
+        SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
+          .fontSize(14)
+          .fontColor([this.isFilterActive() ? $r('app.color.accent_color') : $r('app.color.text_primary')])
+          .symbolEffect(new BounceSymbolEffect(EffectScope.WHOLE, EffectDirection.UP), this.filterIconTick)
+        Text('筛选').fontSize(12).fontWeight(FontWeight.Medium)
           .fontColor(this.isFilterActive() ? $r('app.color.accent_color') : $r('app.color.text_primary'))
       }
-      .padding({ left: 12, right: 12 }).height(30).backgroundColor($r('app.color.card_background')).borderRadius(20)
-      .border({ width: 1, color: $r('app.color.dashboard_border') })
-      .onClick(() => { this.toggleFilterPanel(); })
+      .padding({ left: 12, right: 12 }).height(32).backgroundColor($r('app.color.card_background')).borderRadius(999)
+      .border({ width: 1, color: this.isFilterActive() ? $r('app.color.accent_color') : $r('app.color.dashboard_border') })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+      .onClick(() => {
+        this.triggerHaptic();
+        this.filterIconTick += 1;
+        this.getUIContext().animateTo({ curve: curves.springMotion(0.34, 0.84) }, () => {
+          this.toggleFilterPanel();
+        });
+      })
       Row({ space: 5 }) {
-        Image(this.torrents.length === 0 ? $r('app.media.tp_plus') : $r('app.media.tp_multi'))
-          .width(14).height(14).supportSvg2(true).colorFilter(iconTint(this.darkMode))
+        SymbolGlyph(this.torrents.length === 0 ? $r('sys.symbol.plus') : $r('sys.symbol.checkmark_circle'))
+          .fontSize(14)
+          .fontColor([this.selectionMode ? $r('app.color.accent_color') : $r('app.color.text_primary')])
+          .symbolEffect(new BounceSymbolEffect(EffectScope.WHOLE, EffectDirection.UP), this.multiIconTick)
         Text(this.torrents.length === 0 ? '添加' : (this.selectionMode ? '取消' : '多选'))
-          .fontSize(12).fontColor($r('app.color.text_primary'))
+          .fontSize(12).fontWeight(FontWeight.Medium)
+          .fontColor(this.selectionMode ? $r('app.color.accent_color') : $r('app.color.text_primary'))
       }
-      .padding({ left: 12, right: 12 }).height(30).backgroundColor($r('app.color.card_background')).borderRadius(20)
-      .border({ width: 1, color: $r('app.color.dashboard_border') })
-      .onClick(() => { this.toggleSelectionMode(); })
+      .padding({ left: 12, right: 12 }).height(32)
+      .backgroundColor(this.selectionMode ? $r('app.color.dashboard_surface_info') : $r('app.color.card_background'))
+      .borderRadius(999)
+      .border({ width: 1, color: this.selectionMode ? $r('app.color.accent_color') : $r('app.color.dashboard_border') })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+      .onClick(() => {
+        this.triggerHaptic();
+        this.multiIconTick += 1;
+        this.getUIContext().animateTo({ curve: curves.springMotion(0.34, 0.84) }, () => {
+          this.toggleSelectionMode();
+        });
+      })
     }
-    .height(37)
+    .height(38)
   }
 
   @Builder
   segmentSection() {
-    Row({ space: 8 }) {
-      ForEach(this.filterTabs, (tab: string, index: number) => {
-        Text(`${tab} ${this.tabCount(index)}`).minFontSize(10).maxFontSize(12)
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .fontColor(this.selectedTab === index ? Color.White : $r('app.color.text_secondary'))
-          .fontWeight(this.selectedTab === index ? FontWeight.Bold : FontWeight.Medium)
-          .layoutWeight(1).textAlign(TextAlign.Center).height(32).borderRadius(99)
-          .backgroundColor(this.selectedTab === index ? $r('app.color.accent_color') : $r('app.color.card_background'))
-          .border({ width: this.selectedTab === index ? 0 : 1, color: $r('app.color.dashboard_border') })
-          .onClick(() => { this.changeFilter(index); })
-      }, (tab: string) => tab)
+    Stack({ alignContent: Alignment.Start }) {
+      // Physical spring-gliding active pill indicator
+      if (this.segmentBarWidth > 0) {
+        Row()
+          .width((this.segmentBarWidth - 8) / 4)
+          .height(32)
+          .borderRadius(99)
+          .linearGradient({ angle: 110, colors: [['#0A59F7', 0], ['#2563EB', 1]] })
+          .shadow({ radius: 10, color: '#300A59F7', offsetY: 3 })
+          .translate({ x: this.selectedTab * ((this.segmentBarWidth - 8) / 4) })
+          .animation({ curve: curves.springMotion(0.32, 0.78) })
+      }
+
+      Row() {
+        ForEach(this.filterTabs, (tab: string, index: number) => {
+          Text(`${tab} ${this.tabCount(index)}`).minFontSize(10).maxFontSize(12)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontColor(this.selectedTab === index ? Color.White : $r('app.color.text_secondary'))
+            .fontWeight(this.selectedTab === index ? FontWeight.Bold : FontWeight.Medium)
+            .layoutWeight(1).textAlign(TextAlign.Center).height(32).borderRadius(99)
+            .animation({ duration: 200, curve: Curve.FastOutSlowIn })
+            .onClick(() => {
+              this.triggerHaptic();
+              this.changeFilter(index);
+            })
+        }, (tab: string) => tab)
+      }
+      .width('100%')
     }
+    .width('100%')
+    .height(40)
+    .padding(4)
+    .borderRadius(99)
+    .backgroundColor($r('app.color.card_background'))
+    .border({ width: 1, color: $r('app.color.dashboard_border') })
+    .onAreaChange((_old: Area, area: Area) => {
+      this.segmentBarWidth = area.width as number;
+    })
   }
 
   @Builder
   toolbarSection() {
     Row({ space: 8 }) {
-      Image($r('app.media.tp_search')).width(16).height(16)
+      SymbolGlyph($r('sys.symbol.magnifyingglass'))
+        .fontSize(15)
+        .fontColor([this.searchFocused ? $r('app.color.accent_color') : $r('app.color.text_hint')])
       TextInput({ placeholder: '搜索任务、标签或分类', text: this.searchQuery })
         .layoutWeight(1).height(38).padding(0).fontSize(13).fontColor($r('app.color.text_primary'))
         .placeholderColor($r('app.color.text_hint')).backgroundColor(Color.Transparent)
+        .caretColor($r('app.color.accent_color'))
         .cancelButton({ style: CancelButtonStyle.INPUT })
+        .onFocus(() => { this.searchFocused = true; })
+        .onBlur(() => { this.searchFocused = false; })
         .onChange((value: string) => {
           this.searchQuery = value;
           this.clearSelectionState();
           this.onScrollToTopRequested();
         })
     }
-    .height(40).padding({ left: 14, right: 12 }).backgroundColor($r('app.color.card_background')).borderRadius(20)
-    .border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(14)
+    .height(42).padding({ left: 14, right: 12 }).backgroundColor($r('app.color.card_background')).borderRadius(14)
+    .border({
+      width: this.searchFocused ? 1.5 : 1,
+      color: this.searchFocused ? $r('app.color.accent_color') : $r('app.color.dashboard_border')
+    })
+    .animation({ duration: 180, curve: Curve.EaseOut })
   }
 
   @Builder
@@ -1075,6 +1422,10 @@ export struct TorrentListPage {
       color: $r('app.color.dashboard_border')
     })
     .borderRadius(24)
+    .transition(
+      TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut })
+        .combine(TransitionEffect.translate({ y: -8 }))
+    )
   }
 
   @Builder
@@ -1082,10 +1433,11 @@ export struct TorrentListPage {
     Scroll() {
       Row({ space: 8 }) {
         Row({ space: 8 }) {
-          Circle()
+          Row()
             .width(8)
             .height(8)
-            .fill($r('app.color.accent_color'))
+            .borderRadius(4)
+            .backgroundColor($r('app.color.accent_color'))
           Text(`已选 ${this.getSelectedCount()} 项`)
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
@@ -1229,6 +1581,11 @@ export struct TorrentListPage {
       color: $r('app.color.dashboard_border')
     })
     .borderRadius(20)
+    .transition(
+      TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseOut })
+        .combine(TransitionEffect.translate({ y: -10 }))
+        .combine(TransitionEffect.scale({ x: 0.97, y: 0.97 }))
+    )
   }
 
   @Builder
@@ -1356,10 +1713,11 @@ export struct TorrentListPage {
   emptyQueueSection() {
     Column({ space: 14 }) {
       Stack() {
-        Circle()
+        Row()
           .width(60)
           .height(60)
-          .fill($r('app.color.dashboard_surface_info'))
+          .borderRadius(30)
+          .backgroundColor($r('app.color.dashboard_surface_info'))
           .margin({ top: 10 })
 
         Column({ space: 6 }) {
@@ -1373,10 +1731,11 @@ export struct TorrentListPage {
             })
             .borderRadius(16)
 
-          Circle()
+          Row()
             .width(18)
             .height(18)
-            .fill($r('app.color.accent_color'))
+            .borderRadius(9)
+            .backgroundColor($r('app.color.accent_color'))
             .margin({ left: 56, top: -44 })
         }
       }
