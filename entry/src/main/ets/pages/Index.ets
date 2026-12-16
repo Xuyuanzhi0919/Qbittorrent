@@ -12,6 +12,9 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppConstants } from '../common/constants/AppConstants';
 import { PreferencesStore } from '../store/PreferencesStore';
 import { window } from '@kit.ArkUI';
+import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
+import { vibrator } from '@kit.SensorServiceKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 
 // 全局服务实例
 export class AppService {
@@ -62,6 +65,7 @@ struct Index {
   @StorageLink('incomingUriToken') @Watch('onIncomingUriReceived') incomingUriToken: number = 0;
   @State isLoading: boolean = true;
   @State bottomAvoidHeight: number = 0;
+  private tabsController: HdsTabsController = new HdsTabsController();
   aboutToAppear(): void {
     AppStorage.setOrCreate('isConnected', false);
     AppStorage.setOrCreate('currentTabIndex', 0);
@@ -128,23 +132,29 @@ struct Index {
     }
   }
 
-  @Builder
-  tabItem(index: number, title: string, normal: Resource, active: Resource) {
-    Column({ space: 2 }) {
-      Image(this.currentTabIndex === index ? active : normal).width(20).height(20)
-      Text(title).fontSize(11)
-        .fontWeight(this.currentTabIndex === index ? FontWeight.Bold : FontWeight.Medium)
-        .fontColor(this.currentTabIndex === index ? '#0A59F7' : $r('app.color.text_secondary'))
+  private triggerTabHaptic(): void {
+    try {
+      vibrator.startVibration(
+        { type: 'preset', effectId: 'haptic.effect.soft', count: 1 },
+        { usage: 'touch' }
+      ).catch((_err: BusinessError) => {
+        // Ignore on unsupported hardware
+      });
+    } catch (_err) {
+      // Ignore
     }
-    .layoutWeight(1).height(46).justifyContent(FlexAlign.Center).borderRadius(99)
-    .backgroundColor(this.currentTabIndex === index ? $r('app.color.dashboard_surface_info') : Color.Transparent)
-    .accessibilityLevel('yes').accessibilityText(title).accessibilitySelected(this.currentTabIndex === index)
-    .onClick(() => {
-      if (index === 1 && this.currentTabIndex === 1) {
-        this.downloadTabScrollToTopToken++;
-      }
-      this.currentTabIndex = index;
-    })
+  }
+
+  private buildTabBarStyle(icon: Resource, title: string): BottomTabBarStyle {
+    return new BottomTabBarStyle(icon, title)
+      .iconStyle({
+        selectedColor: $r('app.color.accent_color'),
+        unselectedColor: $r('app.color.text_secondary')
+      })
+      .labelStyle({
+        selectedColor: $r('app.color.accent_color'),
+        unselectedColor: $r('app.color.text_secondary')
+      });
   }
 
   @Builder
@@ -189,30 +199,39 @@ struct Index {
       } else if (!this.isConnected) {
         ServerConfigPage({ isEmbeddedRoot: true })
       } else {
-        Stack({ alignContent: Alignment.Bottom }) {
-          Tabs({ index: this.currentTabIndex }) {
-            TabContent() { DashboardPage() }
-            TabContent() { TorrentListPage() }
-            TabContent() { SettingsPage() }
-          }
-          .barHeight(0).scrollable(false).animationDuration(0)
-          .onChange((index: number) => { this.currentTabIndex = index; })
-          .width('100%').height('100%')
-
-          if (this.showRootTabBar) {
-            Row() {
-              this.tabItem(0, '首页', $r('app.media.tp_home'), $r('app.media.tp_home_on'))
-              this.tabItem(1, '下载', $r('app.media.tp_download'), $r('app.media.tp_download_on'))
-              this.tabItem(2, '我的', $r('app.media.tp_user'), $r('app.media.tp_user_on'))
-            }
-            .width('calc(100% - 32vp)').height(60).padding({ left: 8, right: 8 })
-            .backgroundColor($r('app.color.tab_bar_background')).borderRadius(30)
-            .border({ width: 1, color: $r('app.color.dashboard_border') })
-            .shadow({ radius: 20, color: '#140F1729', offsetY: 6 })
-            .margin({ bottom: Math.max(18, this.bottomAvoidHeight) })
-          }
+        HdsTabs({ index: this.currentTabIndex, controller: this.tabsController }) {
+          TabContent() { DashboardPage() }
+            .tabBar(this.buildTabBarStyle($r('app.media.tp_home'), '首页'))
+          TabContent() { TorrentListPage() }
+            .tabBar(this.buildTabBarStyle($r('app.media.tp_download'), '下载'))
+          TabContent() { SettingsPage() }
+            .tabBar(this.buildTabBarStyle($r('app.media.tp_user'), '我的'))
         }
-        .width('100%').height('100%')
+        .barOverlap(true)
+        .barPosition(BarPosition.End)
+        .vertical(false)
+        .scrollable(false)
+        .animationDuration(0)
+        .barHeight(this.showRootTabBar ? 56 : 0)
+        .barFloatingStyle({
+          barBottomMargin: Math.max(18, this.bottomAvoidHeight),
+          adaptToHandedness: true,
+          systemMaterialEffect: {
+            materialType: hdsMaterial.MaterialType.IMMERSIVE,
+            materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
+          }
+        })
+        .onTabBarClick((index: number) => {
+          this.triggerTabHaptic();
+          if (index === 1 && this.currentTabIndex === 1) {
+            this.downloadTabScrollToTopToken++;
+          }
+        })
+        .onChange((index: number) => {
+          this.currentTabIndex = index;
+        })
+        .width('100%')
+        .height('100%')
       }
     }
     .mode(NavigationMode.Stack)

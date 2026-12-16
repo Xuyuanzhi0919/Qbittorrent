@@ -1,3 +1,5 @@
+import { curves } from '@kit.ArkUI';
+import { hdsEffect } from '@kit.UIDesignKit';
 import { QbittorrentService } from '../service/QbittorrentService';
 import { TransferInfo } from '../model/TransferInfo';
 import { TorrentInfo } from '../model/TorrentInfo';
@@ -7,6 +9,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppService } from './Index';
 import { motion } from '@kit.MultimodalAwarenessKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { vibrator } from '@kit.SensorServiceKit';
 
 import { ProgressBar } from '../components/ProgressBar';
 
@@ -53,11 +56,26 @@ export struct DashboardPage {
   @State pageWidth: number = 0;
   @State limitTop: number = 0;
   @State pageHeight: number = 0;
+  @State speedHistory: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  @State headerOpacity: number = 0;
+  @State headerOffsetY: number = 10;
+  @State heroOpacity: number = 0;
+  @State heroOffsetY: number = 18;
+  @State heroScale: number = 0.96;
+  @State bentoOpacity: number = 0;
+  @State bentoOffsetY: number = 22;
+  @State tasksOpacity: number = 0;
+  @State tasksOffsetY: number = 26;
+  @State ambientBreath: boolean = false;
+  @State fabPressed: boolean = false;
+  @State altSpeedPressed: boolean = false;
+  @State fabLightSource: hdsEffect.PointLightSourceType = hdsEffect.PointLightSourceType.NONE;
 
   private isRefreshing: boolean = false;
   private service: QbittorrentService | null = null;
   private refreshInterval: number = -1;
   private actionMessageTimer: number = -1;
+  private entranceTimers: number[] = [];
   private sessionStartTime: number = 0;
   private recentSpeedSamples: number[] = [];
   private hasQueuedRefresh: boolean = false;
@@ -76,6 +94,7 @@ export struct DashboardPage {
     this.updateVersion();
     this.sessionStartTime = Date.now();
     this.startHoldingHandMonitoring();
+    this.playEntranceMotion();
     this.refreshData();
     this.startAutoRefresh();
   }
@@ -83,11 +102,58 @@ export struct DashboardPage {
   aboutToDisappear(): void {
     this.stopHoldingHandMonitoring();
     this.stopAutoRefresh();
+    for (const id of this.entranceTimers) {
+      clearTimeout(id);
+    }
+    this.entranceTimers = [];
     if (this.actionMessageTimer !== -1) {
       clearTimeout(this.actionMessageTimer);
       this.actionMessageTimer = -1;
     }
     AppStorage.setOrCreate('showRootTabBar', true);
+  }
+
+  private playEntranceMotion(): void {
+    const uiContext = this.getUIContext();
+    uiContext.animateTo({ curve: curves.springMotion(0.36, 0.82) }, () => {
+      this.headerOpacity = 1;
+      this.headerOffsetY = 0;
+    });
+    this.entranceTimers.push(setTimeout(() => {
+      uiContext.animateTo({ curve: curves.springMotion(0.40, 0.82) }, () => {
+        this.heroOpacity = 1;
+        this.heroOffsetY = 0;
+        this.heroScale = 1;
+      });
+    }, 45));
+    this.entranceTimers.push(setTimeout(() => {
+      uiContext.animateTo({ curve: curves.springMotion(0.42, 0.84) }, () => {
+        this.bentoOpacity = 1;
+        this.bentoOffsetY = 0;
+      });
+    }, 95));
+    this.entranceTimers.push(setTimeout(() => {
+      uiContext.animateTo({ curve: curves.springMotion(0.44, 0.84) }, () => {
+        this.tasksOpacity = 1;
+        this.tasksOffsetY = 0;
+      });
+    }, 145));
+    this.entranceTimers.push(setTimeout(() => {
+      this.ambientBreath = true;
+    }, 180));
+  }
+
+  private triggerHaptic(effectId: string = 'haptic.effect.soft'): void {
+    try {
+      vibrator.startVibration(
+        { type: 'preset', effectId: effectId, count: 1 },
+        { usage: 'touch' }
+      ).catch((_err: BusinessError) => {
+        // Ignore on unsupported devices
+      });
+    } catch (_err) {
+      // Ignore
+    }
   }
 
   private onAnySheetChanged(): void {
@@ -135,7 +201,7 @@ export struct DashboardPage {
     const targetY: number = this.fabY < 0 ?
       this.clampFabY(this.pageHeight - this.rootTabBarReserveHeight - this.fabHeight - 16) :
       this.clampFabY(this.fabY);
-    animateTo({ duration: 260, curve: Curve.Friction }, () => {
+    this.getUIContext().animateTo({ curve: curves.springMotion(0.32, 0.78) }, () => {
       this.fabX = this.clampFabX(targetX);
       this.fabY = targetY;
     });
@@ -189,7 +255,8 @@ export struct DashboardPage {
   private attachFabToEdge(): void {
     const centerX: number = this.fabX + this.fabWidth / 2;
     const targetX: number = centerX < this.pageWidth / 2 ? 20 : this.pageWidth - this.fabWidth - 20;
-    animateTo({ duration: 260, curve: Curve.Friction }, () => {
+    this.triggerHaptic('haptic.effect.soft');
+    this.getUIContext().animateTo({ curve: curves.springMotion(0.32, 0.78) }, () => {
       this.fabX = this.clampFabX(targetX);
       this.fabY = this.clampFabY(this.fabY);
     });
@@ -383,9 +450,27 @@ export struct DashboardPage {
 
   private pushRecentSpeedSample(speed: number): void {
     this.recentSpeedSamples.push(speed);
-    if (this.recentSpeedSamples.length > 8) {
+    if (this.recentSpeedSamples.length > 10) {
       this.recentSpeedSamples.shift();
     }
+    const next: number[] = this.speedHistory.slice(1);
+    next.push(Math.max(0, speed));
+    this.speedHistory = next;
+  }
+
+  private getSparkBarHeight(sample: number): number {
+    let maxVal: number = 1024;
+    for (const s of this.speedHistory) {
+      if (s > maxVal) {
+        maxVal = s;
+      }
+    }
+    const ratio: number = Math.max(0, Math.min(1, sample / maxVal));
+    return Math.round(6 + ratio * 28);
+  }
+
+  private isDiskSpaceLow(): boolean {
+    return this.freeSpaceOnDisk >= 0 && this.freeSpaceOnDisk < 10 * 1024 * 1024 * 1024;
   }
 
   private getRecentAverageSpeed(): number {
@@ -586,15 +671,77 @@ export struct DashboardPage {
   }
 
   private toggleTaskExpanded(hash: string): void {
-    if (this.expandedTaskHash === hash) {
-      this.expandedTaskHash = '';
-      return;
+    this.triggerHaptic('haptic.effect.soft');
+    this.getUIContext().animateTo({ curve: curves.springMotion(0.34, 0.84) }, () => {
+      if (this.expandedTaskHash === hash) {
+        this.expandedTaskHash = '';
+        return;
+      }
+      this.expandedTaskHash = hash;
+    });
+  }
+
+  @Builder
+  private ambientPageBackground() {
+    Stack() {
+      // Multi-stop light/dark adaptive gradient canvas
+      Column()
+        .width('100%')
+        .height('100%')
+        .linearGradient({
+          angle: 165,
+          colors: [
+            [$r('app.color.page_gradient_top'), 0],
+            [$r('app.color.page_gradient_mid'), 0.28],
+            [$r('app.color.page_background'), 0.72]
+          ]
+        })
+
+      // Upper-right breathing aurora orb
+      Row()
+        .width(260)
+        .height(260)
+        .borderRadius(130)
+        .backgroundColor($r('app.color.login_decor_primary'))
+        .opacity(this.ambientBreath ? 0.58 : 0.30)
+        .scale({ x: this.ambientBreath ? 1.12 : 0.94, y: this.ambientBreath ? 1.12 : 0.94 })
+        .translate({ x: this.ambientBreath ? -12 : 8, y: this.ambientBreath ? 10 : -8 })
+        .blur(76)
+        .position({ x: '48%', y: -60 })
+        .animation({
+          duration: 4200,
+          curve: Curve.EaseInOut,
+          iterations: -1,
+          playMode: PlayMode.Alternate
+        })
+
+      // Lower-left secondary soft glow
+      Row()
+        .width(220)
+        .height(220)
+        .borderRadius(110)
+        .backgroundColor($r('app.color.login_decor_secondary'))
+        .opacity(this.ambientBreath ? 0.42 : 0.22)
+        .scale({ x: this.ambientBreath ? 0.95 : 1.08, y: this.ambientBreath ? 0.95 : 1.08 })
+        .translate({ x: this.ambientBreath ? 14 : -8, y: this.ambientBreath ? -12 : 8 })
+        .blur(70)
+        .position({ x: -70, y: 240 })
+        .animation({
+          duration: 5000,
+          curve: Curve.EaseInOut,
+          iterations: -1,
+          playMode: PlayMode.Alternate
+        })
     }
-    this.expandedTaskHash = hash;
+    .width('100%')
+    .height('100%')
+    .hitTestBehavior(HitTestMode.None)
   }
 
   build() {
     Stack() {
+      this.ambientPageBackground()
+
       Refresh({ refreshing: $$this.isPullRefreshing }) {
         Scroll() {
           Column({ space: 9 }) {
@@ -603,10 +750,10 @@ export struct DashboardPage {
             }
             this.headerSection()
             this.heroSection()
+            this.quickControlStrip()
             this.bentoGrid()
 
             this.tasksSection()
-            this.globalSpeedLimitCard()
           }
           .width('100%')
           .padding({ left: 16, right: 16, top: 56, bottom: this.rootTabBarReserveHeight + 66 })
@@ -727,20 +874,25 @@ export struct DashboardPage {
   @Builder
   headerSection() {
     Row() {
-      Text('仪表盘').fontSize(26).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+      Column({ space: 2 }) {
+        Text('仪表盘').fontSize(26).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).letterSpacing(-0.4)
+      }
+      .alignItems(HorizontalAlign.Start)
       Blank()
       Row({ space: 6 }) {
         if (this.connectionStatus === 'connected') {
           Image($r('app.media.tp_online')).width(8).height(8)
         } else {
-          Circle().width(8).height(8).fill(this.getConnectionColor())
+          Row().width(8).height(8).borderRadius(4).backgroundColor(this.getConnectionColor())
         }
-        Text(this.getConnectionText()).fontSize(12).fontColor($r('app.color.text_primary'))
+        Text(this.getConnectionText()).fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
       }
-      .height(28).padding({ left: 12, right: 12 }).backgroundColor($r('app.color.card_background')).borderRadius(20)
+      .height(30).padding({ left: 12, right: 12 }).backgroundColor($r('app.color.card_background')).borderRadius(999)
       .border({ width: 1, color: $r('app.color.dashboard_border') })
     }
-    .width('100%').height(36)
+    .width('100%').height(38)
+    .opacity(this.headerOpacity)
+    .translate({ y: this.headerOffsetY })
   }
 
   @Builder
@@ -751,10 +903,30 @@ export struct DashboardPage {
         Text('新建').fontSize(13).fontWeight(FontWeight.Bold).fontColor(Color.White)
       }
       .width(this.fabWidth).height(this.fabHeight).justifyContent(FlexAlign.Center)
-      .backgroundColor($r('app.color.accent_color')).borderRadius(99)
-      .shadow({ radius: 12, color: '#400A59F7', offsetY: 5 })
+      .linearGradient({ angle: 110, colors: [['#0A59F7', 0], ['#2563EB', 1]] })
+      .borderRadius(99)
+      .shadow({ radius: this.fabPressed ? 8 : 16, color: '#400A59F7', offsetY: this.fabPressed ? 3 : 6 })
+      .scale({ x: this.fabPressed ? 0.93 : 1, y: this.fabPressed ? 0.93 : 1 })
+      .animation({ curve: curves.springMotion(0.32, 0.72) })
+      .visualEffect(
+        new hdsEffect.HdsEffectBuilder()
+          .pointLight({
+            sourceType: this.fabLightSource,
+            illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER
+          })
+          .buildEffect()
+      )
       .position({ x: this.fabX < 0 ? this.clampFabX(this.pageWidth - this.fabWidth - 20) : this.fabX,
         y: this.fabY < 0 ? this.clampFabY(this.pageHeight - this.rootTabBarReserveHeight - this.fabHeight - 16) : this.fabY })
+      .onTouch((event: TouchEvent) => {
+        if (event.type === TouchType.Down) {
+          this.fabPressed = true;
+          this.fabLightSource = hdsEffect.PointLightSourceType.BRIGHT;
+        } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+          this.fabPressed = false;
+          this.fabLightSource = hdsEffect.PointLightSourceType.NONE;
+        }
+      })
       .gesture(
         PanGesture({ fingers: 1 })
           .onActionStart(() => {
@@ -780,6 +952,7 @@ export struct DashboardPage {
           this.suppressNextFabClick = false;
           return;
         }
+        this.triggerHaptic('haptic.effect.soft');
         AppService.pushPage('AddTorrent');
       })
     }
@@ -790,35 +963,220 @@ export struct DashboardPage {
 
   @Builder
   heroSection() {
-    Column({ space: 4 }) {
-      Row() {
-        Text('实时总速率').fontSize(12).fontColor('#DBEAFE')
-        Blank()
-        Text(`qB ${this.version || '--'}`).fontSize(11).fontColor(Color.White)
-          .padding({ left: 10, right: 10, top: 5, bottom: 5 }).backgroundColor('#29FFFFFF').borderRadius(99)
+    Stack({ alignContent: Alignment.TopEnd }) {
+      // Subtle ambient radial sheen inside Hero card
+      Row()
+        .width(170)
+        .height(170)
+        .borderRadius(85)
+        .backgroundColor('#60A5FA')
+        .opacity(this.ambientBreath ? 0.28 : 0.14)
+        .scale({ x: this.ambientBreath ? 1.12 : 0.94, y: this.ambientBreath ? 1.12 : 0.94 })
+        .blur(40)
+        .position({ x: '62%', y: -48 })
+        .animation({
+          duration: 3200,
+          curve: Curve.EaseInOut,
+          iterations: -1,
+          playMode: PlayMode.Alternate
+        })
+
+      Column({ space: 6 }) {
+        Row() {
+          Row({ space: 6 }) {
+            Row()
+              .width(7)
+              .height(7)
+              .borderRadius(3.5)
+              .backgroundColor(this.getTotalSpeed() > 0 ? '#4ADE80' : '#93C5FD')
+              .opacity(this.ambientBreath ? 1 : 0.45)
+              .animation({
+                duration: 1500,
+                curve: Curve.EaseInOut,
+                iterations: -1,
+                playMode: PlayMode.Alternate
+              })
+            Text('实时总速率').fontSize(12).fontWeight(FontWeight.Medium).fontColor('#DBEAFE')
+          }
+          Blank()
+          Row({ space: 5 }) {
+            Text(`qB ${this.version || '--'}`).fontSize(11).fontWeight(FontWeight.Medium).fontColor(Color.White)
+            SymbolGlyph($r('sys.symbol.chevron_down'))
+              .fontSize(10)
+              .fontColor(['#DBEAFE'])
+              .rotate({ angle: this.showStats ? 180 : 0 })
+              .animation({ duration: 220, curve: Curve.FastOutSlowIn })
+          }
+          .padding({ left: 10, right: 9, top: 4, bottom: 4 }).backgroundColor('#29FFFFFF').borderRadius(99)
+        }
+        .width('100%')
+
+        // Primary speed readout + live 10-bar sparkline trend
+        Row({ space: 10 }) {
+          Column({ space: 3 }) {
+            Text(this.formatDashboardSpeed(this.getTotalSpeed()))
+              .fontSize(32).fontWeight(FontWeight.Bold).fontColor(Color.White)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              .letterSpacing(-0.6)
+            Text(`本次会话 ↓ ${FormatUtils.formatFileSize(this.dlData)} · ↑ ${FormatUtils.formatFileSize(this.ulData)}`)
+              .fontSize(11).fontColor('#DBEAFE')
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          // Live animated sparkline bars
+          Row({ space: 3 }) {
+            ForEach(this.speedHistory, (sample: number, idx?: number) => {
+              Row()
+                .width(5)
+                .height(this.getSparkBarHeight(sample))
+                .borderRadius(3)
+                .backgroundColor(idx === this.speedHistory.length - 1 ? '#FFFFFF' : '#73FFFFFF')
+                .animation({ duration: 360, curve: Curve.FastOutSlowIn })
+            }, (_sample: number, idx?: number) => `spark_${idx ?? 0}`)
+          }
+          .height(36)
+          .alignItems(VerticalAlign.Bottom)
+          .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+          .backgroundColor('#1EFFFFFF')
+          .borderRadius(10)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Bottom)
+
+        Row({ space: 8 }) {
+          this.heroMetricChip('平均速率', this.getAverageSpeedText())
+          this.heroMetricChip('峰值速率', this.getPeakSpeedText())
+          this.heroMetricChip('剩余磁盘', this.freeSpaceOnDisk >= 0 ? FormatUtils.formatFileSize(this.freeSpaceOnDisk) : '--')
+        }
+        .margin({ top: 4 })
+
+        if (this.showStats) {
+          Column({ space: 5 }) {
+            Row() {
+              Text(`运行 ${this.getSessionText()} · 预计完成 ${this.getEtaText()}`)
+                .fontSize(11).fontColor('#E0EAFF')
+              Blank()
+              if (this.isDiskSpaceLow()) {
+                Text('磁盘空间偏低')
+                  .fontSize(10).fontWeight(FontWeight.Bold).fontColor('#FEF08A')
+                  .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                  .backgroundColor('#40F59E0B').borderRadius(99)
+              }
+            }.width('100%')
+            Text(`累计下载 ${FormatUtils.formatFileSize(this.totalDownloadedBytes)} · 活动 ${this.downloadingCount} / 做种 ${this.seedingCount}`)
+              .fontSize(11).fontColor('#DBEAFE').width('100%')
+          }
+          .width('100%')
+          .padding({ top: 8 })
+          .border({ width: { top: 1 }, color: '#26FFFFFF' })
+          .transition(
+            TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut })
+              .combine(TransitionEffect.translate({ y: -6 }))
+          )
+        }
       }
-      .width('100%')
-      Text(this.formatDashboardSpeed(this.getTotalSpeed()))
-        .fontSize(34).fontWeight(FontWeight.Bold).fontColor(Color.White)
-        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      Text(`本次会话累计下载 ${FormatUtils.formatFileSize(this.dlData)}`).fontSize(11).fontColor('#DBEAFE')
-      Row({ space: 8 }) {
-        this.heroMetricChip('平均速率', this.getAverageSpeedText())
-        this.heroMetricChip('峰值速率', this.getPeakSpeedText())
-        this.heroMetricChip('预计完成', this.getEtaText())
-      }
-      .margin({ top: 5 })
-      if (this.showStats) {
-        Text(`运行 ${this.getSessionText()} · 上传 ${FormatUtils.formatFileSize(this.ulData)}`)
-          .fontSize(12).fontColor(Color.White)
-        Text(`累计下载 ${FormatUtils.formatFileSize(this.totalDownloadedBytes)} · 剩余磁盘 ${this.freeSpaceOnDisk >= 0 ? FormatUtils.formatFileSize(this.freeSpaceOnDisk) : '--'}`)
-          .fontSize(12).fontColor(Color.White)
-      }
+      .width('100%').alignItems(HorizontalAlign.Start).padding({ left: 18, right: 18, top: 16, bottom: 15 })
     }
-    .width('100%').alignItems(HorizontalAlign.Start).padding({ left: 18, right: 18, top: 14, bottom: 14 })
-    .constraintSize({ minHeight: 160 }).justifyContent(FlexAlign.SpaceBetween)
-    .linearGradient({ angle: 149, colors: [['#0A59F7', 0], ['#1E40AF', 0.714]] }).borderRadius(22)
-    .onClick(() => { this.showStats = !this.showStats; })
+    .width('100%')
+    .borderRadius(24)
+    .clip(true)
+    .linearGradient({ angle: 145, colors: [['#0A59F7', 0], ['#1D4ED8', 0.58], ['#1E3A8A', 1]] })
+    .shadow({ radius: 22, color: '#380A59F7', offsetY: 10 })
+    .opacity(this.heroOpacity)
+    .scale({ x: this.heroScale, y: this.heroScale })
+    .translate({ y: this.heroOffsetY })
+    .onClick(() => {
+      this.triggerHaptic('haptic.effect.soft');
+      this.getUIContext().animateTo({ curve: curves.springMotion(0.34, 0.84) }, () => {
+        this.showStats = !this.showStats;
+      });
+    })
+  }
+
+  @Builder
+  quickControlStrip() {
+    Row({ space: 10 }) {
+      // 1-tap Alt Speed (Turtle Mode) pill
+      Row({ space: 8 }) {
+        if (this.isTogglingAltSpeed) {
+          LoadingProgress().width(16).height(16).color(this.altSpeedEnabled ? Color.White : $r('app.color.accent_color'))
+        } else {
+          SymbolGlyph($r('sys.symbol.clock'))
+            .fontSize(16)
+            .fontColor([this.altSpeedEnabled ? Color.White : $r('app.color.accent_color')])
+        }
+        Column({ space: 1 }) {
+          Text('龟速模式')
+            .fontSize(13).fontWeight(FontWeight.Bold)
+            .fontColor(this.altSpeedEnabled ? Color.White : $r('app.color.text_primary'))
+          Text(this.altSpeedEnabled ? '备用限速已开' : '点击一键切换')
+            .fontSize(10)
+            .fontColor(this.altSpeedEnabled ? '#E0EAFF' : $r('app.color.text_hint'))
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+      }
+      .layoutWeight(1)
+      .height(54)
+      .padding({ left: 14, right: 12 })
+      .borderRadius(18)
+      .backgroundColor(this.altSpeedEnabled ? $r('app.color.accent_color') : $r('app.color.card_background'))
+      .border({
+        width: 1,
+        color: this.altSpeedEnabled ? $r('app.color.accent_color') : $r('app.color.dashboard_border')
+      })
+      .scale({ x: this.altSpeedPressed ? 0.96 : 1, y: this.altSpeedPressed ? 0.96 : 1 })
+      .animation({ curve: curves.springMotion(0.32, 0.78) })
+      .onTouch((event: TouchEvent) => {
+        if (event.type === TouchType.Down) {
+          this.altSpeedPressed = true;
+        } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+          this.altSpeedPressed = false;
+        }
+      })
+      .onClick(() => {
+        this.triggerHaptic('haptic.effect.soft');
+        this.handleToggleAltSpeed();
+      })
+
+      // Global Speed Limit pill
+      Row({ space: 8 }) {
+        SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
+          .fontSize(16)
+          .fontColor([$r('app.color.accent_color')])
+        Column({ space: 1 }) {
+          Text('全局限速')
+            .fontSize(13).fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary'))
+          Text(this.getGlobalLimitSummaryText())
+            .fontSize(10).fontColor($r('app.color.text_hint'))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+      }
+      .layoutWeight(1)
+      .height(54)
+      .padding({ left: 14, right: 12 })
+      .borderRadius(18)
+      .backgroundColor($r('app.color.card_background'))
+      .border({ width: 1, color: $r('app.color.dashboard_border') })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.96 })
+      .visualEffect(
+        new hdsEffect.HdsEffectBuilder()
+          .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+          .buildEffect()
+      )
+      .onClick(() => {
+        this.triggerHaptic('haptic.effect.soft');
+        this.openGlobalLimitSheet();
+      })
+    }
+    .width('100%')
+    .opacity(this.bentoOpacity)
+    .translate({ y: this.bentoOffsetY })
   }
 
   @Builder
@@ -849,6 +1207,8 @@ export struct DashboardPage {
           this.dhtNodes > 200 ? '网络健康' : this.dhtNodes > 30 ? '已连接' : '搜索中', $r('app.media.tp_dht'))
       }
     }
+    .opacity(this.bentoOpacity)
+    .translate({ y: this.bentoOffsetY })
   }
 
   @Builder
@@ -867,6 +1227,11 @@ export struct DashboardPage {
     .justifyContent(FlexAlign.Center)
     .backgroundColor($r('app.color.card_background')).borderRadius(20)
     .border({ width: 1, color: $r('app.color.dashboard_border') })
+    .visualEffect(
+      new hdsEffect.HdsEffectBuilder()
+        .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+        .buildEffect()
+    )
   }
 
   @Builder
@@ -899,6 +1264,8 @@ export struct DashboardPage {
     .width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 })
     .backgroundColor($r('app.color.card_background')).borderRadius(20)
     .border({ width: 1, color: $r('app.color.dashboard_border') })
+    .opacity(this.tasksOpacity)
+    .translate({ y: this.tasksOffsetY })
   }
 
   @Builder
@@ -1090,6 +1457,10 @@ export struct DashboardPage {
     .border({ width: 1, color: $r('app.color.dashboard_border_soft') })
     .borderRadius(20)
     .alignItems(HorizontalAlign.Start)
+    .transition(
+      TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseOut })
+        .combine(TransitionEffect.translate({ y: -6 }))
+    )
   }
 
   private overlapsLimitCard(): boolean {
