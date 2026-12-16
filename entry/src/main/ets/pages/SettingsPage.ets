@@ -740,7 +740,7 @@ export struct SettingsPage {
 
   @Builder
   quietFooterInfo() {
-    Text(`TorrentPilot v1.1.0 · qB ${this.serverVersion || '--'} · API ${this.webApiVersion || '--'}`)
+    Text(`TorrentPilot v1.3.0 · qB ${this.serverVersion || '--'} · API ${this.webApiVersion || '--'}`)
       .fontSize(11)
       .fontColor($r('app.color.text_hint'))
       .opacity(0.75)
