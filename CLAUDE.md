@@ -40,7 +40,6 @@ network/         → 网络层
 model/           → 数据模型，均提供静态 fromJson(json) 工厂方法
 store/           → 持久化（PreferencesStore — 服务器配置、记住密码、轮询间隔）
 common/          → AppConstants（LOG_DOMAIN/TAG、HTTP_TIMEOUT=15s、DEFAULT_POLLING_INTERVAL=5s）、FormatUtils
-mock/            → Demo 模式数据生成器 DemoDataProvider
 ```
 
 ### Key Architectural Patterns
@@ -58,7 +57,6 @@ mock/            → Demo 模式数据生成器 DemoDataProvider
 - **日志**: 统一通过 `common/utils/Logger.ets` 封装 `@kit.PerformanceAnalysisKit` 的 `hilog`，禁止向日志打印密码、API Key 或原始 `Set-Cookie` 头
 - **多 hash 格式**: 批量操作（pause/resume/delete/reannounce/setCategory）的 hashes 参数以 `|` 分隔；`removeCategories` 例外，用 `\n` 分隔
 - **Tracker 过滤**: `getTorrentTrackers` 过滤掉 `tier < 0 && status === 0` 的内部条目
-- **Demo 模式**: `AppStorage('guestMode')` 为 true 时 `DemoDataProvider` 生成模拟数据
 - **断开连接**: `disconnect()` 保留已保存配置；`disconnectAndClear()` 同时清除持久化配置
 - **沉浸式布局**: `EntryAbility` 设置 `setWindowLayoutFullScreen(true)` + 透明背景，状态栏颜色跟随深色模式切换（`onConfigurationChange` 触发）
 - **底部 Sheet 与 Tab 栏**: 任意 bottom sheet 打开时，`onAnySheetChanged()` 将 `showRootTabBar` 置 false 隐藏 Tab 栏；关闭时恢复
@@ -77,7 +75,6 @@ mock/            → Demo 模式数据生成器 DemoDataProvider
 | Key | Type | 用途 |
 |-----|------|------|
 | `isConnected` | boolean | 服务器连接状态 |
-| `guestMode` | boolean | 演示模式开关 |
 | `currentTabIndex` | number | 当前 Tab 索引（0=仪表盘, 1=种子列表, 2=设置） |
 | `showRootTabBar` | boolean | Tab 栏显隐（进入详情页时隐藏，带 220ms 延迟恢复） |
 | `torrentListRefreshToken` | number | 种子列表刷新信号（递增触发 `@Watch`） |
@@ -93,7 +90,7 @@ mock/            → Demo 模式数据生成器 DemoDataProvider
 - **TorrentListPage.ets**: 种子列表，支持 `TorrentFilter`（ALL/DOWNLOADING/COMPLETED/PAUSED/ACTIVE/INACTIVE）筛选/排序/搜索/批量操作
 - **TorrentDetailPage.ets**: 种子详情，多 Tab（信息/文件/Peers/Trackers）
 - **AddTorrentPage.ets**: 添加种子（URL/磁力链接或 `.torrent` 文件，文件上传走 multipart POST）
-- **ServerConfigPage.ets**: 服务器配置，含记住密码和演示模式入口
+- **ServerConfigPage.ets**: 服务器配置，含记住密码和多服务器快速填充
 - **SettingsPage.ets**: 应用设置
 
 ## HarmonyOS Development Notes

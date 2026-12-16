@@ -5,7 +5,6 @@ import { FormatUtils } from '../common/utils/FormatUtils';
 import { AppConstants } from '../common/constants/AppConstants';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppService } from './Index';
-import { DemoDataProvider } from '../mock/DemoDataProvider';
 import { motion } from '@kit.MultimodalAwarenessKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 
@@ -13,7 +12,6 @@ import { ProgressBar } from '../components/ProgressBar';
 
 @Component
 export struct DashboardPage {
-  @StorageLink('guestMode') guestMode: boolean = false;
   @StorageLink('rootTabBarReserveHeight') rootTabBarReserveHeight: number = 0;
   @StorageLink('currentTabIndex') @Watch('onPollingContextChanged') currentTabIndex: number = 0;
   @StorageLink('isAppForeground') @Watch('onPollingContextChanged') isAppForeground: boolean = true;
@@ -69,7 +67,6 @@ export struct DashboardPage {
   private suppressNextFabClick: boolean = false;
   private readonly fabWidth: number = 82;
   private readonly fabHeight: number = 40;
-  private demoRefreshTick: number = 0;
   private holdingHandChangedCallback: Callback<motion.HoldingHandStatus> = (status: motion.HoldingHandStatus): void => {
     this.handleHoldingHandChanged(status);
   };
@@ -79,11 +76,6 @@ export struct DashboardPage {
     this.updateVersion();
     this.sessionStartTime = Date.now();
     this.startHoldingHandMonitoring();
-    if (this.guestMode) {
-      this.loadGuestDemoData();
-      this.startAutoRefresh();
-      return;
-    }
     this.refreshData();
     this.startAutoRefresh();
   }
@@ -204,7 +196,7 @@ export struct DashboardPage {
   }
 
   private updateVersion(): void {
-    if (!this.guestMode && this.service) {
+    if (this.service) {
       this.service.getVersion().then((version: string) => { this.version = version.trim(); });
     }
   }
@@ -238,10 +230,6 @@ export struct DashboardPage {
   }
 
   private async pauseTorrentByHash(hash: string): Promise<void> {
-    if (this.guestMode) {
-      this.showActionMessage('演示模式暂不支持暂停任务');
-      return;
-    }
     if (!this.service || hash.length === 0) {
       return;
     }
@@ -269,19 +257,11 @@ export struct DashboardPage {
     if (hash.length === 0) {
       return;
     }
-    if (this.guestMode) {
-      this.showActionMessage('演示模式暂不支持删除任务');
-      return;
-    }
     this.pendingDeleteHash = hash;
   }
 
   private openTorrentDetail(hash: string): void {
     if (hash.length === 0) {
-      return;
-    }
-    if (this.guestMode) {
-      this.showActionMessage('演示模式暂不支持查看详情');
       return;
     }
     AppService.pushPage('TorrentDetail', hash);
@@ -315,12 +295,6 @@ export struct DashboardPage {
   }
 
   private async refreshData(showLoading: boolean = false): Promise<void> {
-    if (this.guestMode) {
-      this.loadGuestDemoData();
-      this.isLoading = false;
-      this.isPullRefreshing = false;
-      return;
-    }
     if (!this.service) {
       this.isPullRefreshing = false;
       return;
@@ -403,58 +377,6 @@ export struct DashboardPage {
     }
   }
 
-  private loadGuestDemoData(): void {
-    const info: TransferInfo = DemoDataProvider.createTransferInfo(this.demoRefreshTick);
-    const torrents: TorrentInfo[] = DemoDataProvider.createTorrents(this.demoRefreshTick);
-
-    this.dlSpeed = info.dl_info_speed;
-    this.ulSpeed = info.up_info_speed;
-    this.dlData = info.dl_info_data;
-    this.ulData = info.up_info_data;
-    this.dlRateLimit = info.dl_rate_limit;
-    this.ulRateLimit = info.up_rate_limit;
-    this.freeSpaceOnDisk = 5.6 * 1024 * 1024 * 1024 * 1024;
-    this.altSpeedEnabled = false;
-    this.dhtNodes = info.dht_nodes;
-    this.connectionStatus = info.connection_status;
-    this.totalTorrentCount = torrents.length;
-    this.seedingCount = torrents.filter((t: TorrentInfo) => t.isCompleted() && !t.isPaused()).length;
-    this.downloadingCount = 0;
-    this.pausedCount = 0;
-    this.totalDownloadedBytes = 0;
-    this.etaSeconds = -1;
-
-    const activeTorrents: TorrentInfo[] = [];
-    let i: number = 0;
-    while (i < torrents.length) {
-      const torrent: TorrentInfo = torrents[i];
-      if (torrent.isDownloading()) {
-        this.downloadingCount++;
-        activeTorrents.push(torrent);
-      }
-      if (torrent.isPaused()) {
-        this.pausedCount++;
-      }
-      this.totalDownloadedBytes += Math.max(0, torrent.downloaded);
-      if (torrent.isDownloading() && torrent.eta > 0 && torrent.eta < 8640000) {
-        if (this.etaSeconds < 0 || torrent.eta < this.etaSeconds) {
-          this.etaSeconds = torrent.eta;
-        }
-      }
-      i += 1;
-    }
-
-    activeTorrents.sort((a: TorrentInfo, b: TorrentInfo) => b.dlspeed - a.dlspeed);
-    this.activeTorrents = activeTorrents.slice(0, 2);
-
-    const totalSpeed: number = this.getTotalSpeed();
-    this.peakSpeed = Math.max(this.peakSpeed, totalSpeed);
-    this.pushRecentSpeedSample(totalSpeed);
-    this.averageSpeed = this.getRecentAverageSpeed();
-    this.sessionSeconds = Math.max(0, Math.floor((Date.now() - this.sessionStartTime) / 1000));
-    this.demoRefreshTick += 1;
-  }
-
   private getTotalSpeed(): number {
     return this.dlSpeed + this.ulSpeed;
   }
@@ -478,9 +400,6 @@ export struct DashboardPage {
   }
 
   private getConnectionText(): string {
-    if (this.guestMode) {
-      return '演示';
-    }
     if (this.connectionStatus === 'connected') {
       return '公网已连接';
     }
@@ -494,9 +413,6 @@ export struct DashboardPage {
   }
 
   private getConnectionColor(): ResourceStr {
-    if (this.guestMode) {
-      return $r('app.color.accent_color');
-    }
     if (this.connectionStatus === 'connected') {
       return $r('app.color.success_color');
     }
@@ -629,10 +545,6 @@ export struct DashboardPage {
   }
 
   private openGlobalLimitSheet(): void {
-    if (this.guestMode) {
-      this.showActionMessage('演示模式不支持修改限速');
-      return;
-    }
     const dlKbs: number = this.dlRateLimit > 0 ? Math.round(this.dlRateLimit / 1024) : 0;
     const ulKbs: number = this.ulRateLimit > 0 ? Math.round(this.ulRateLimit / 1024) : 0;
     this.globalLimitDlInput = dlKbs > 0 ? dlKbs.toString() : '';
@@ -641,10 +553,6 @@ export struct DashboardPage {
   }
 
   private async handleToggleAltSpeed(): Promise<void> {
-    if (this.guestMode) {
-      this.showActionMessage('演示模式不支持切换备用限速');
-      return;
-    }
     if (!this.service || this.isTogglingAltSpeed) {
       return;
     }
@@ -822,7 +730,7 @@ export struct DashboardPage {
       Text('仪表盘').fontSize(26).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
       Blank()
       Row({ space: 6 }) {
-        if (this.connectionStatus === 'connected' && !this.guestMode) {
+        if (this.connectionStatus === 'connected') {
           Image($r('app.media.tp_online')).width(8).height(8)
         } else {
           Circle().width(8).height(8).fill(this.getConnectionColor())
@@ -872,10 +780,6 @@ export struct DashboardPage {
           this.suppressNextFabClick = false;
           return;
         }
-        if (this.guestMode) {
-          this.showActionMessage('演示模式暂不支持添加任务');
-          return;
-        }
         AppService.pushPage('AddTorrent');
       })
     }
@@ -890,7 +794,7 @@ export struct DashboardPage {
       Row() {
         Text('实时总速率').fontSize(12).fontColor('#DBEAFE')
         Blank()
-        Text(this.guestMode ? '示例体验' : `qB ${this.version || '--'}`).fontSize(11).fontColor(Color.White)
+        Text(`qB ${this.version || '--'}`).fontSize(11).fontColor(Color.White)
           .padding({ left: 10, right: 10, top: 5, bottom: 5 }).backgroundColor('#29FFFFFF').borderRadius(99)
       }
       .width('100%')

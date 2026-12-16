@@ -6,7 +6,6 @@ import { AppService } from './Index';
 @Component
 export struct SearchPage {
   private service: QbittorrentService = AppService.getService();
-  @StorageLink('guestMode') guestMode: boolean = false;
   @State keyword: string = '';
   @State plugins: SearchPlugin[] = [];
   @State results: SearchResultItem[] = [];
@@ -25,10 +24,6 @@ export struct SearchPage {
   }
 
   private async loadPlugins(): Promise<void> {
-    if (this.guestMode) {
-      this.actionMessage = '演示模式暂不支持搜索插件';
-      return;
-    }
     this.plugins = await this.service.fetchSearchPlugins();
   }
 
@@ -47,10 +42,6 @@ export struct SearchPage {
 
   private async handleStartSearch(): Promise<void> {
     const query: string = this.keyword.trim();
-    if (this.guestMode) {
-      this.actionMessage = '演示模式暂不支持搜索插件';
-      return;
-    }
     if (query.length === 0) {
       return;
     }

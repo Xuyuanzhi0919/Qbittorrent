@@ -4,14 +4,12 @@ import { TorrentInfo } from '../model/TorrentInfo';
 import { TorrentListItem } from '../components/TorrentListItem';
 import { AppConstants } from '../common/constants/AppConstants';
 import { AppService } from './Index';
-import { DemoDataProvider } from '../mock/DemoDataProvider';
 
 @Component
 export struct TorrentListPage {
   private service: QbittorrentService = AppService.getService();
   private contentScroller: Scroller = new Scroller();
   @StorageProp('darkMode') darkMode: boolean = false;
-  @StorageLink('guestMode') guestMode: boolean = false;
   @StorageLink('rootTabBarReserveHeight') rootTabBarReserveHeight: number = 0;
   @StorageLink('currentTabIndex') @Watch('onPollingContextChanged') currentTabIndex: number = 0;
   @StorageLink('isAppForeground') @Watch('onPollingContextChanged') isAppForeground: boolean = true;
@@ -54,15 +52,9 @@ export struct TorrentListPage {
   private readonly showHeaderThreshold: number = 6;
   private hasQueuedRefresh: boolean = false;
   private queuedRefreshFromPull: boolean = false;
-  private demoRefreshTick: number = 0;
   private pollingTimer: number = -1;
 
   aboutToAppear(): void {
-    if (this.guestMode) {
-      this.loadGuestDemoData();
-      this.startAutoRefresh();
-      return;
-    }
     this.refreshData(false);
     this.refreshCategories();
     this.refreshTags();
@@ -128,13 +120,6 @@ export struct TorrentListPage {
   }
 
   private async refreshData(fromPull: boolean): Promise<void> {
-    if (this.guestMode) {
-      this.loadGuestDemoData();
-      this.isLoading = false;
-      this.isRefreshing = false;
-      this.isPullRefreshing = false;
-      return;
-    }
     if (this.isRefreshing) {
       if (fromPull) {
         this.isPullRefreshing = false;
@@ -385,16 +370,10 @@ export struct TorrentListPage {
   }
 
   private async refreshCategories(): Promise<void> {
-    if (this.guestMode) {
-      return;
-    }
     this.categories = await this.service.fetchCategories();
   }
 
   private async refreshTags(): Promise<void> {
-    if (this.guestMode) {
-      return;
-    }
     this.serverTags = await this.service.fetchTags();
   }
 
@@ -532,10 +511,6 @@ export struct TorrentListPage {
       this.actionMessage = '先选择至少 1 个任务';
       return;
     }
-    if (this.guestMode) {
-      this.actionMessage = '演示模式暂不支持批量操作';
-      return;
-    }
     if (action === 'setCategory') {
       this.showSetCategorySheet = true;
       return;
@@ -666,17 +641,7 @@ export struct TorrentListPage {
   }
 
   private openTorrent(hash: string): void {
-    if (this.guestMode) {
-      this.actionMessage = '演示模式暂不支持查看详情';
-      return;
-    }
     AppService.pushPage('TorrentDetail', hash);
-  }
-
-  private loadGuestDemoData(): void {
-    this.torrents = DemoDataProvider.createTorrents(this.demoRefreshTick);
-    this.trimSelection();
-    this.demoRefreshTick += 1;
   }
 
   build() {
@@ -944,34 +909,31 @@ export struct TorrentListPage {
       }
       .width('100%')
 
-      if (this.getPanelTagOptions().length > 0 || !this.guestMode) {
-        Column({ space: 8 }) {
-          Row({ space: 8 }) {
-            Text('标签')
-              .fontSize(11)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.text_secondary'))
-            Text(this.selectedTagFilter.length > 0 ? this.selectedTagFilter : '全部')
-              .fontSize(11)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.accent_color'))
-            Blank()
-            if (!this.guestMode) {
-              Text('管理')
-                .fontSize(11)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.accent_color'))
-                .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-                .backgroundColor($r('app.color.dashboard_surface_info'))
-                .borderRadius(999)
-                .onClick(() => {
-                  this.showTagMgmtSheet = true;
-                })
-            }
-          }
-          .width('100%')
+      Column({ space: 8 }) {
+        Row({ space: 8 }) {
+          Text('标签')
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_secondary'))
+          Text(this.selectedTagFilter.length > 0 ? this.selectedTagFilter : '全部')
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.accent_color'))
+          Blank()
+          Text('管理')
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.accent_color'))
+            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+            .backgroundColor($r('app.color.dashboard_surface_info'))
+            .borderRadius(999)
+            .onClick(() => {
+              this.showTagMgmtSheet = true;
+            })
+        }
+        .width('100%')
 
-          Scroll() {
+        Scroll() {
             Row({ space: 8 }) {
               Row() {
                 Text('全部标签')
@@ -1016,7 +978,6 @@ export struct TorrentListPage {
           .scrollBar(BarState.Off)
           .scrollable(ScrollDirection.Horizontal)
           .width('100%')
-        }
       }
 
       if (this.categories.length > 0) {
@@ -1240,9 +1201,7 @@ export struct TorrentListPage {
   @Builder
   listSection() {
     Column({ space: 12 }) {
-      if (this.guestMode && this.torrents.length === 0 && !this.isLoading) {
-        this.guestEmptySection()
-      } else if (this.torrents.length === 0 && !this.isLoading) {
+      if (this.torrents.length === 0 && !this.isLoading) {
         this.emptyQueueSection()
       } else if (this.getVisibleTorrents().length === 0 && !this.isLoading) {
         this.emptyResultSection()
@@ -1468,40 +1427,6 @@ export struct TorrentListPage {
     }
     .width('100%')
     .padding({ top: 28, bottom: 28 })
-    .alignItems(HorizontalAlign.Center)
-  }
-
-  @Builder
-  guestEmptySection() {
-    Column({ space: 10 }) {
-      Text('示例体验模式')
-        .fontSize(16)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.text_primary'))
-      Text('当前显示示例界面，不连接真实服务器。连接服务器后可查看真实下载队列。')
-        .fontSize(12)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.text_secondary'))
-        .textAlign(TextAlign.Center)
-      Button('前往连接服务器')
-        .height(40)
-        .fontSize(13)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.accent_color'))
-        .backgroundColor($r('app.color.dashboard_surface_info'))
-        .borderRadius(999)
-        .onClick(() => {
-          AppStorage.setOrCreate('currentTabIndex', 2);
-        })
-    }
-    .width('100%')
-    .padding({ top: 28, bottom: 28, left: 18, right: 18 })
-    .backgroundColor($r('app.color.glass_bg_chip'))
-    .border({
-      width: 1,
-      color: $r('app.color.dashboard_border')
-    })
-    .borderRadius(22)
     .alignItems(HorizontalAlign.Center)
   }
 

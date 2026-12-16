@@ -57,7 +57,6 @@ struct Index {
   @StorageLink('currentTabIndex') currentTabIndex: number = 0;
   @StorageLink('downloadTabScrollToTopToken') downloadTabScrollToTopToken: number = 0;
   @StorageLink('torrentListRefreshToken') torrentListRefreshToken: number = 0;
-  @StorageLink('guestMode') guestMode: boolean = false;
   @StorageLink('isConnected') @Watch('onConnectedChanged') isConnected: boolean = false;
   @StorageLink('showRootTabBar') showRootTabBar: boolean = true;
   @StorageLink('incomingUriToken') @Watch('onIncomingUriReceived') incomingUriToken: number = 0;
@@ -68,7 +67,6 @@ struct Index {
     AppStorage.setOrCreate('currentTabIndex', 0);
     AppStorage.setOrCreate('downloadTabScrollToTopToken', 0);
     AppStorage.setOrCreate('torrentListRefreshToken', 0);
-    AppStorage.setOrCreate('guestMode', false);
     AppStorage.setOrCreate('rootTabBarReserveHeight', 0);
     AppStorage.setOrCreate('showRootTabBar', true);
     AppStorage.setOrCreate('isAppForeground', true);
@@ -125,7 +123,7 @@ struct Index {
   }
 
   private onConnectedChanged(): void {
-    if (!this.isConnected && !this.guestMode) {
+    if (!this.isConnected) {
       this.navPathStack.clear();
     }
   }
@@ -188,7 +186,7 @@ struct Index {
         .height('100%')
         .justifyContent(FlexAlign.Center)
         .backgroundColor($r('app.color.page_background'))
-      } else if (!this.isConnected && !this.guestMode) {
+      } else if (!this.isConnected) {
         ServerConfigPage({ isEmbeddedRoot: true })
       } else {
         Stack({ alignContent: Alignment.Bottom }) {

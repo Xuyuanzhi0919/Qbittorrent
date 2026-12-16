@@ -10,7 +10,6 @@ import { AppConstants } from '../common/constants/AppConstants';
 @Component
 export struct AddTorrentPage {
   private service: QbittorrentService = AppService.getService();
-  @StorageLink('guestMode') guestMode: boolean = false;
   @StorageLink('isConnected') isConnected: boolean = false;
   @State torrentUrl: string = '';
   @State savePath: string = '';
@@ -113,11 +112,6 @@ export struct AddTorrentPage {
   }
 
   private async handleAdd(): Promise<void> {
-    if (this.guestMode) {
-      this.resultMessage = '演示模式不支持添加真实任务';
-      this.isSuccess = false;
-      return;
-    }
     if (!this.isConnected) {
       this.resultMessage = '未连接到服务器，请先配置连接';
       this.isSuccess = false;

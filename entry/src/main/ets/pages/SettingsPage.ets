@@ -4,14 +4,12 @@ import { ServerConfig } from '../model/ServerConfig';
 import { PreferencesStore } from '../store/PreferencesStore';
 import { AppConstants } from '../common/constants/AppConstants';
 import { AppService } from './Index';
-import { DemoDataProvider } from '../mock/DemoDataProvider';
 
 @Component
 export struct SettingsPage {
   private connectionManager: ConnectionManager = AppService.getConnectionManager();
   private service: QbittorrentService = AppService.getService();
   @StorageLink('isConnected') @Watch('onConnectionStateChanged') isConnected: boolean = false;
-  @StorageLink('guestMode') @Watch('onConnectionStateChanged') guestMode: boolean = false;
   @StorageLink('rootTabBarReserveHeight') rootTabBarReserveHeight: number = 0;
   @State serverUrl: string = '';
   @State serverUsername: string = '';
@@ -42,13 +40,6 @@ export struct SettingsPage {
   }
 
   private syncConnectionDisplay(): void {
-    if (this.guestMode) {
-      this.serverUrl = DemoDataProvider.getServerUrl();
-      this.serverUsername = DemoDataProvider.getUsername();
-      this.serverVersion = 'Demo';
-      this.webApiVersion = 'WebUI API v2';
-      return;
-    }
     const config = this.connectionManager.serverConfig;
     if (config !== null) {
       this.serverUrl = config.url;
@@ -60,11 +51,9 @@ export struct SettingsPage {
   }
 
   private async loadServerVersions(): Promise<void> {
-    if (this.guestMode || !this.isConnected) {
-      if (!this.guestMode) {
-        this.serverVersion = '';
-        this.webApiVersion = '';
-      }
+    if (!this.isConnected) {
+      this.serverVersion = '';
+      this.webApiVersion = '';
       return;
     }
     const appVer: string = await this.service.getVersion();
@@ -94,7 +83,6 @@ export struct SettingsPage {
     this.isSwitchingServer = false;
     if (result.success) {
       await this.service.bootstrapAfterConnect();
-      this.guestMode = false;
       this.isConnected = true;
       this.showServerListSheet = false;
       this.syncConnectionDisplay();
@@ -128,13 +116,6 @@ export struct SettingsPage {
     }
   }
 
-  private exitGuestMode(): void {
-    this.guestMode = false;
-    this.showDisconnectConfirm = false;
-    AppStorage.setOrCreate('currentTabIndex', 0);
-    AppService.getNavPathStack().clear();
-  }
-
   private async savePollingInterval(interval: number): Promise<void> {
     this.pollingInterval = interval;
     AppStorage.setOrCreate('pollingInterval', interval);
@@ -155,14 +136,14 @@ export struct SettingsPage {
     if (this.serverUrl.trim().length > 0) {
       return this.serverUrl;
     }
-    return this.guestMode ? DemoDataProvider.getServerUrl() : '未配置';
+    return '未配置';
   }
 
   private getAccountText(): string {
     if (this.serverUsername.trim().length > 0) {
       return this.serverUsername;
     }
-    return this.guestMode ? DemoDataProvider.getUsername() : '未配置';
+    return '未配置';
   }
 
   private showActionMessage(message: string): void {
@@ -177,16 +158,10 @@ export struct SettingsPage {
   }
 
   private getStatusColor(): Resource {
-    if (this.guestMode) {
-      return $r('app.color.accent_color');
-    }
     return this.isConnected ? $r('app.color.success_color') : $r('app.color.error_color');
   }
 
   private getStatusText(): string {
-    if (this.guestMode) {
-      return '示例体验';
-    }
     return this.isConnected ? '已连接' : '未连接';
   }
 
@@ -205,9 +180,7 @@ export struct SettingsPage {
           this.pollingGroup()
           this.aboutGroup()
           this.disconnectArea()
-          if (!this.guestMode) {
-            this.toolsGroup()
-          }
+          this.toolsGroup()
           Blank().height(this.rootTabBarReserveHeight + 14)
         }
         .width('100%')
@@ -296,10 +269,6 @@ export struct SettingsPage {
       Text('管理').fontSize(12).fontColor($r('app.color.accent_color'))
         .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(99)
         .padding({ left: 12, right: 12, top: 6, bottom: 6 }).onClick(() => {
-        if (this.guestMode) {
-          this.openServerConfig();
-          return;
-        }
         this.connectionManager.refreshSavedServers().then((list: ServerConfig[]) => {
           this.savedServers = list;
           this.showServerListSheet = true;
@@ -421,15 +390,11 @@ export struct SettingsPage {
 
   @Builder
   disconnectArea() {
-    Text(this.guestMode ? '退出示例体验' : (this.isDisconnecting ? '断开中…' : '断开当前服务器'))
+    Text(this.isDisconnecting ? '断开中…' : '断开当前服务器')
       .width('100%').height(45).textAlign(TextAlign.Center).fontSize(14).fontWeight(FontWeight.Bold)
       .fontColor($r('app.color.error_color')).backgroundColor($r('app.color.error_bg')).borderRadius(99)
     .onClick(() => {
       if (this.isDisconnecting) {
-        return;
-      }
-      if (this.guestMode) {
-        this.exitGuestMode();
         return;
       }
       this.showDisconnectConfirm = true;

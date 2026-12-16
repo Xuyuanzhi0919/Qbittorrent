@@ -5,7 +5,6 @@ import { AppService } from './Index';
 @Component
 export struct RssPage {
   private service: QbittorrentService = AppService.getService();
-  @StorageLink('guestMode') guestMode: boolean = false;
   @State feeds: RssFeed[] = [];
   @State selectedFeedIndex: number = 0;
   @State isLoading: boolean = false;
@@ -21,10 +20,6 @@ export struct RssPage {
   }
 
   private async loadFeeds(): Promise<void> {
-    if (this.guestMode) {
-      this.actionMessage = '演示模式暂不支持 RSS 订阅';
-      return;
-    }
     this.isLoading = true;
     this.feeds = await this.service.fetchRssFeeds(true);
     if (this.selectedFeedIndex >= this.feeds.length) {
@@ -117,9 +112,7 @@ export struct RssPage {
               .backgroundColor($r('app.color.dashboard_surface_info'))
               .borderRadius(999)
               .onClick(() => {
-                if (!this.guestMode) {
-                  this.showAddSheet = true;
-                }
+                this.showAddSheet = true;
               })
           }
           .width('100%')
