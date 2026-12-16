@@ -1,3 +1,7 @@
+import { curves } from '@kit.ArkUI';
+import { hdsEffect } from '@kit.UIDesignKit';
+import { vibrator } from '@kit.SensorServiceKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { PageHeading } from '../components/PageHeading';
 import { ProgressBar } from '../components/ProgressBar';
 import { TorrentBadge } from '../components/TorrentListItem';
@@ -18,6 +22,7 @@ export struct TorrentDetailPage {
   private service: QbittorrentService = AppService.getService();
   @StorageLink('isAppForeground') @Watch('onPollingConfigChanged') isAppForeground: boolean = true;
   @StorageLink('pollingInterval') @Watch('onPollingConfigChanged') pollingInterval: number = AppConstants.DEFAULT_POLLING_INTERVAL;
+  @StorageProp('topAvoidHeight') topAvoidHeight: number = 48;
   @Prop torrentHash: string = '';
   @State torrentInfo: TorrentInfo = new TorrentInfo();
   @State files: TorrentFile[] = [];
@@ -51,6 +56,12 @@ export struct TorrentDetailPage {
   @State shareRatioInput: string = '';
   @State shareTimeInput: string = '';
   @State isSavingShareLimit: boolean = false;
+  @State segmentBarWidth: number = 0;
+  @State ambientBreath: boolean = false;
+  @State contentOpacity: number = 0;
+  @State contentOffsetY: number = 14;
+  @State ctaPressed: boolean = false;
+  @State ctaLightSource: hdsEffect.PointLightSourceType = hdsEffect.PointLightSourceType.NONE;
 
   private pathStack: NavPathStack = new NavPathStack();
   private contentScroller: Scroller = new Scroller();
@@ -65,6 +76,24 @@ export struct TorrentDetailPage {
   aboutToAppear(): void {
     this.loadData(true);
     this.startAutoRefresh();
+    this.getUIContext().animateTo({ curve: curves.springMotion(0.38, 0.82) }, () => {
+      this.contentOpacity = 1;
+      this.contentOffsetY = 0;
+    });
+    this.ambientBreath = true;
+  }
+
+  private triggerHaptic(effectId: string = 'haptic.effect.soft'): void {
+    try {
+      vibrator.startVibration(
+        { type: 'preset', effectId: effectId, count: 1 },
+        { usage: 'touch' }
+      ).catch((_err: BusinessError) => {
+        // Ignore on unsupported devices
+      });
+    } catch (_err) {
+      // Ignore
+    }
   }
 
   aboutToDisappear(): void {
@@ -656,9 +685,47 @@ export struct TorrentDetailPage {
     return `${dlText}  ${ulText}`;
   }
 
+  @Builder
+  private ambientPageBackground() {
+    Stack() {
+      Column()
+        .width('100%')
+        .height('100%')
+        .linearGradient({
+          angle: 165,
+          colors: [
+            [$r('app.color.page_gradient_top'), 0],
+            [$r('app.color.page_gradient_mid'), 0.24],
+            [$r('app.color.page_background'), 0.65]
+          ]
+        })
+
+      Row()
+        .width(240)
+        .height(240)
+        .borderRadius(120)
+        .backgroundColor($r('app.color.login_decor_primary'))
+        .opacity(this.ambientBreath ? 0.50 : 0.26)
+        .scale({ x: this.ambientBreath ? 1.10 : 0.94, y: this.ambientBreath ? 1.10 : 0.94 })
+        .blur(74)
+        .position({ x: '50%', y: -65 })
+        .animation({
+          duration: 4400,
+          curve: Curve.EaseInOut,
+          iterations: -1,
+          playMode: PlayMode.Alternate
+        })
+    }
+    .width('100%')
+    .height('100%')
+    .hitTestBehavior(HitTestMode.None)
+  }
+
   build() {
     NavDestination() {
       Stack({ alignContent: Alignment.Bottom }) {
+        this.ambientPageBackground()
+
         Column({ space: 12 }) {
           if (this.actionMessage.length > 0) {
             this.actionBanner()
@@ -680,7 +747,7 @@ export struct TorrentDetailPage {
                   this.trackersSection()
                 }
                 Blank()
-                  .height(104)
+                  .height(114)
               }
               .width('100%')
             }
@@ -696,11 +763,12 @@ export struct TorrentDetailPage {
         }
         .width('100%')
         .height('100%')
-        .padding({ left: 16, right: 16, top: 58, bottom: 0 })
-        .backgroundColor($r('app.color.page_background'))
+        .padding({ left: 16, right: 16, top: this.topAvoidHeight + 10, bottom: 0 })
+        .opacity(this.contentOpacity)
+        .translate({ y: this.contentOffsetY })
         .blur(this.pendingDeleteMode.length > 0 || this.pendingFilePriorityIndex >= 0 ||
           this.showSpeedLimitSheet || this.showRenameSheet || this.showLocationSheet ||
-          this.showAddTrackerSheet || this.editingTrackerOrigUrl.length > 0 ? 16 : 0)
+          this.showAddTrackerSheet || this.editingTrackerOrigUrl.length > 0 || this.showShareLimitSheet ? 16 : 0)
         .animation({ duration: 220, curve: Curve.EaseOut })
 
         this.bottomActionBar()
@@ -777,10 +845,15 @@ export struct TorrentDetailPage {
       Blank()
       Row({ space: 5 }) {
         Image($r('app.media.tp_announce')).width(13).height(13)
-        Text('汇报').fontSize(12).fontColor($r('app.color.accent_color'))
+        Text('汇报').fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
       }
-      .height(28).padding({ left: 12, right: 12 }).borderRadius(99)
-      .backgroundColor($r('app.color.dashboard_surface_info')).onClick(() => { this.handleReannounce(); })
+      .height(30).padding({ left: 12, right: 12 }).borderRadius(99)
+      .backgroundColor($r('app.color.dashboard_surface_info'))
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+      .onClick(() => {
+        this.triggerHaptic('haptic.effect.soft');
+        this.handleReannounce();
+      })
     }
     .width('100%')
   }
@@ -801,35 +874,90 @@ export struct TorrentDetailPage {
     Column({ space: 12 }) {
       Row({ space: 8 }) {
         Text(this.torrentInfo.name || '任务信息加载中').fontSize(16).fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor($r('app.color.text_primary')).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
         TorrentBadge({ torrent: this.torrentInfo })
       }
       Text(this.getTaskMetaText()).fontSize(12).fontColor($r('app.color.text_secondary'))
       ProgressBar({ progress: this.torrentInfo.progress, barHeight: 8, paused: this.torrentInfo.isPaused() })
       Row({ space: 10 }) {
-        this.metric('下载速度', this.getDownloadSpeedText(), true)
-        this.metric('上传速度', this.getUploadSpeedText(), true)
+        Column({ space: 4 }) {
+          Row({ space: 4 }) {
+            SymbolGlyph($r('sys.symbol.arrow_down'))
+              .fontSize(11)
+              .fontColor([$r('app.color.accent_color')])
+              .symbolEffect(new PulseSymbolEffect(), this.torrentInfo.dlspeed > 0)
+            Text('下载速度').fontSize(11).fontColor($r('app.color.text_hint'))
+          }
+          Text(this.getDownloadSpeedText()).minFontSize(11).maxFontSize(16).fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .layoutWeight(1).height(56).padding({ left: 12, right: 10 }).alignItems(HorizontalAlign.Start)
+        .justifyContent(FlexAlign.Center).backgroundColor($r('app.color.dashboard_surface_muted')).borderRadius(14)
+
+        Column({ space: 4 }) {
+          Row({ space: 4 }) {
+            SymbolGlyph($r('sys.symbol.arrow_up'))
+              .fontSize(11)
+              .fontColor([$r('app.color.upload_color')])
+              .symbolEffect(new PulseSymbolEffect(), this.torrentInfo.upspeed > 0)
+            Text('上传速度').fontSize(11).fontColor($r('app.color.text_hint'))
+          }
+          Text(this.getUploadSpeedText()).minFontSize(11).maxFontSize(16).fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .layoutWeight(1).height(56).padding({ left: 12, right: 10 }).alignItems(HorizontalAlign.Start)
+        .justifyContent(FlexAlign.Center).backgroundColor($r('app.color.dashboard_surface_muted')).borderRadius(14)
       }
     }
     .width('100%').alignItems(HorizontalAlign.Start).padding(16)
-    .backgroundColor($r('app.color.card_background')).borderRadius(20)
+    .backgroundColor($r('app.color.card_background')).borderRadius(22)
     .border({ width: 1, color: $r('app.color.dashboard_border') })
+    .shadow({ radius: 14, color: $r('app.color.dashboard_shadow'), offsetY: 5 })
+    .visualEffect(
+      new hdsEffect.HdsEffectBuilder()
+        .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+        .buildEffect()
+    )
   }
 
   @Builder
   segmentSection() {
-    Row({ space: 8 }) {
-      ForEach([0, 1, 2, 3], (index: number) => {
-        Text(this.getTabTitle(index)).fontSize(12)
-          .fontColor(this.selectedTab === index ? Color.White : $r('app.color.text_secondary'))
-          .fontWeight(this.selectedTab === index ? FontWeight.Bold : FontWeight.Medium)
-          .layoutWeight(1).textAlign(TextAlign.Center).height(32).borderRadius(99)
-          .backgroundColor(this.selectedTab === index ? $r('app.color.accent_color') : $r('app.color.card_background'))
-          .border({ width: this.selectedTab === index ? 0 : 1, color: $r('app.color.dashboard_border') })
-          .onClick(() => { this.onTabChange(index); })
-      })
+    Stack({ alignContent: Alignment.Start }) {
+      if (this.segmentBarWidth > 0) {
+        Row()
+          .width((this.segmentBarWidth - 8) / 4)
+          .height(32)
+          .borderRadius(99)
+          .linearGradient({ angle: 110, colors: [['#0A59F7', 0], ['#2563EB', 1]] })
+          .shadow({ radius: 10, color: '#2E0A59F7', offsetY: 3 })
+          .translate({ x: this.selectedTab * ((this.segmentBarWidth - 8) / 4) })
+          .animation({ curve: curves.springMotion(0.32, 0.78) })
+      }
+      Row() {
+        ForEach([0, 1, 2, 3], (index: number) => {
+          Text(this.getTabTitle(index)).fontSize(12)
+            .fontColor(this.selectedTab === index ? Color.White : $r('app.color.text_secondary'))
+            .fontWeight(this.selectedTab === index ? FontWeight.Bold : FontWeight.Medium)
+            .layoutWeight(1).textAlign(TextAlign.Center).height(32).borderRadius(99)
+            .animation({ duration: 200, curve: Curve.FastOutSlowIn })
+            .onClick(() => {
+              this.triggerHaptic('haptic.effect.soft');
+              this.onTabChange(index);
+            })
+        })
+      }
+      .width('100%')
     }
+    .width('100%')
+    .height(40)
+    .padding(4)
+    .borderRadius(99)
+    .backgroundColor($r('app.color.card_background'))
+    .border({ width: 1, color: $r('app.color.dashboard_border') })
+    .onAreaChange((_old: Area, area: Area) => {
+      this.segmentBarWidth = area.width as number;
+    })
   }
 
   @Builder
@@ -872,11 +1000,31 @@ export struct TorrentDetailPage {
       .border({ width: 1, color: $r('app.color.dashboard_border') })
       .onClick(() => { this.openSpeedLimitSheet(); })
 
-      Text(this.showAdvanced ? '收起更多操作' : '更多操作 · 校验、重命名与队列')
-        .fontSize(12).fontColor($r('app.color.text_secondary')).height(32)
-        .onClick(() => { this.showAdvanced = !this.showAdvanced; })
+      Row({ space: 6 }) {
+        Text(this.showAdvanced ? '收起高级操作' : '更多操作 · 校验、重命名、队列与做种规则')
+          .fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
+        SymbolGlyph($r('sys.symbol.chevron_down'))
+          .fontSize(11)
+          .fontColor([$r('app.color.accent_color')])
+          .rotate({ angle: this.showAdvanced ? 180 : 0 })
+          .animation({ duration: 220, curve: Curve.FastOutSlowIn })
+      }
+      .height(34)
+      .onClick(() => {
+        this.triggerHaptic('haptic.effect.soft');
+        this.getUIContext().animateTo({ curve: curves.springMotion(0.34, 0.84) }, () => {
+          this.showAdvanced = !this.showAdvanced;
+        });
+      })
       if (this.showAdvanced) {
-        this.advancedActions()
+        Column() {
+          this.advancedActions()
+        }
+        .width('100%')
+        .transition(
+          TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut })
+            .combine(TransitionEffect.translate({ y: -8 }))
+        )
       }
     }
     .width('100%')
@@ -1744,25 +1892,75 @@ export struct TorrentDetailPage {
 
   @Builder
   bottomActionBar() {
-    Row({ space: 10 }) {
+    Row({ space: 8 }) {
+      // Dominant primary play/pause action (75% visual weight)
       Row({ space: 8 }) {
-        if (this.torrentInfo.isPaused()) {
-          SymbolGlyph($r('sys.symbol.play_fill')).fontSize(15).fontColor([Color.White])
-        } else {
-          Image($r('app.media.tp_pause')).width(15).height(15)
+        SymbolGlyph(this.torrentInfo.isPaused() ? $r('sys.symbol.play_fill') : $r('sys.symbol.pause_fill'))
+          .fontSize(15)
+          .fontColor([Color.White])
+        Text(this.getPrimaryActionText()).fontSize(15).fontWeight(FontWeight.Bold).fontColor(Color.White)
+      }
+      .layoutWeight(1).height(48).justifyContent(FlexAlign.Center).borderRadius(22)
+      .linearGradient({ angle: 105, colors: [['#0A59F7', 0], ['#2563EB', 1]] })
+      .shadow({
+        radius: this.ctaPressed ? 6 : 14,
+        color: '#380A59F7',
+        offsetY: this.ctaPressed ? 2 : 5
+      })
+      .scale({ x: this.ctaPressed ? 0.96 : 1, y: this.ctaPressed ? 0.96 : 1 })
+      .animation({ curve: curves.springMotion(0.32, 0.74) })
+      .visualEffect(
+        new hdsEffect.HdsEffectBuilder()
+          .pointLight({
+            sourceType: this.ctaLightSource,
+            illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER
+          })
+          .buildEffect()
+      )
+      .onTouch((event: TouchEvent) => {
+        if (event.type === TouchType.Down) {
+          this.ctaPressed = true;
+          this.ctaLightSource = hdsEffect.PointLightSourceType.BRIGHT;
+        } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+          this.ctaPressed = false;
+          this.ctaLightSource = hdsEffect.PointLightSourceType.NONE;
         }
-        Text(this.getPrimaryActionText()).fontSize(14).fontWeight(FontWeight.Bold).fontColor(Color.White)
+      })
+      .onClick(() => {
+        this.triggerHaptic('haptic.effect.soft');
+        this.handlePrimaryAction();
+      })
+
+      // Lightweight ghost delete action (25% visual weight)
+      Row({ space: 5 }) {
+        SymbolGlyph($r('sys.symbol.trash'))
+          .fontSize(15)
+          .fontColor([$r('app.color.error_color')])
+        Text('删除').fontSize(13).fontWeight(FontWeight.Bold).fontColor($r('app.color.error_color'))
       }
-      .layoutWeight(1).height(50).justifyContent(FlexAlign.Center).borderRadius(99)
-      .backgroundColor($r('app.color.accent_color')).onClick(() => { this.handlePrimaryAction(); })
-      Row({ space: 8 }) {
-        Image($r('app.media.tp_trash')).width(15).height(15)
-        Text('删除任务').fontSize(14).fontWeight(FontWeight.Bold).fontColor($r('app.color.error_color'))
-      }
-      .layoutWeight(1).height(50).justifyContent(FlexAlign.Center).borderRadius(99)
-      .backgroundColor($r('app.color.error_bg')).onClick(() => { this.requestDelete(); })
+      .height(48).padding({ left: 18, right: 18 }).justifyContent(FlexAlign.Center).borderRadius(22)
+      .backgroundColor($r('app.color.dashboard_surface_danger'))
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+      .onClick(() => {
+        this.triggerHaptic('haptic.effect.soft');
+        this.requestDelete();
+      })
     }
-    .width('100%').padding({ left: 16, right: 16, top: 10, bottom: 22 })
-    .backgroundColor($r('app.color.page_background'))
+    .width('calc(100% - 32vp)')
+    .padding({ left: 6, right: 6, top: 6, bottom: 6 })
+    .margin({ bottom: 22 })
+    .borderRadius(28)
+    .backgroundBlurStyle(BlurStyle.COMPONENT_ULTRA_THIN, {
+      colorMode: ThemeColorMode.SYSTEM,
+      adaptiveColor: AdaptiveColor.DEFAULT,
+      scale: 1.0
+    })
+    .border({ width: 1, color: $r('app.color.glass_border') })
+    .shadow({ radius: 24, color: '#1F0F1729', offsetY: 8 })
+    .visualEffect(
+      new hdsEffect.HdsEffectBuilder()
+        .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+        .buildEffect()
+    )
   }
 }
