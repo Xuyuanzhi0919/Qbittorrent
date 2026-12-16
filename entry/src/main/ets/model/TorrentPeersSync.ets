@@ -5,5 +5,6 @@ export class TorrentPeersSync {
   full_update: boolean = false;
   show_flags: boolean = false;
   peers: TorrentPeer[] = [];
+  peerPatches: Record<string, Record<string, Object>> = {};
   peers_removed: string[] = [];
 }

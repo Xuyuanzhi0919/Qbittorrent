@@ -2,7 +2,7 @@ import { preferences } from '@kit.ArkData';
 import { Context } from '@kit.AbilityKit';
 import { AppConstants } from '../common/constants/AppConstants';
 import { ServerConfig } from '../model/ServerConfig';
-import { LogUtil } from '@pura/harmony-utils';
+import { Logger } from '../common/utils/Logger';
 
 export class PreferencesStore {
   private prefs: preferences.Preferences | null = null;
@@ -29,9 +29,9 @@ export class PreferencesStore {
   private async doInit(context: Context): Promise<void> {
     try {
       this.prefs = await preferences.getPreferences(context, AppConstants.PREFS_NAME);
-      LogUtil.info('PreferencesStore initialized');
+      Logger.info('PreferencesStore initialized');
     } catch (err) {
-      LogUtil.error('Failed to init PreferencesStore: ' + JSON.stringify(err));
+      Logger.error('Failed to init PreferencesStore: ' + JSON.stringify(err));
     }
   }
 
@@ -43,7 +43,7 @@ export class PreferencesStore {
       retryCount++;
     }
     if (!this.initStarted) {
-      LogUtil.error('waitForInit timeout: init() was never called');
+      Logger.error('waitForInit timeout: init() was never called');
       return;
     }
     // 等待 init 完成
@@ -55,7 +55,7 @@ export class PreferencesStore {
   async saveServerConfig(config: ServerConfig, includePassword: boolean = true): Promise<void> {
     await this.waitForInit();
     if (this.prefs === null) {
-      LogUtil.error('saveServerConfig: prefs is null');
+      Logger.error('saveServerConfig: prefs is null');
       return;
     }
     try {
@@ -68,37 +68,35 @@ export class PreferencesStore {
       const jsonStr: string = JSON.stringify(json);
       await this.prefs.put('server_config', jsonStr);
       await this.prefs.flush();
-      LogUtil.info('Server config saved, includePassword=' + includePassword +
+      Logger.info('Server config saved, includePassword=' + includePassword +
         ', password length=' + (includePassword ? config.password.length : 0) +
         ', apiKey length=' + (includePassword ? config.apiKey.length : 0));
-      LogUtil.info('Saved config: ' + jsonStr.substring(0, 200));
     } catch (err) {
-      LogUtil.error('Failed to save server config: ' + JSON.stringify(err));
+      Logger.error('Failed to save server config: ' + JSON.stringify(err));
     }
   }
 
   async loadServerConfig(): Promise<ServerConfig | null> {
     await this.waitForInit();
     if (this.prefs === null) {
-      LogUtil.error('loadServerConfig: prefs is null');
+      Logger.error('loadServerConfig: prefs is null');
       return null;
     }
     try {
       const jsonStr: string = await this.prefs.get('server_config', '') as string;
-      LogUtil.info('Loaded config string: ' + jsonStr.substring(0, 200));
       if (jsonStr.length === 0) {
-        LogUtil.info('No saved server config found');
+        Logger.info('No saved server config found');
         return null;
       }
       const parsed: Record<string, Object> = JSON.parse(jsonStr) as Record<string, Object>;
       const config: ServerConfig = ServerConfig.fromJson(parsed);
-      LogUtil.info('Server config loaded: url=' + config.url +
+      Logger.info('Server config loaded: url=' + config.url +
         ', username=' + config.username +
         ', password length=' + config.password.length +
         ', apiKey length=' + config.apiKey.length);
       return config;
     } catch (err) {
-      LogUtil.error('Failed to load server config: ' + JSON.stringify(err));
+      Logger.error('Failed to load server config: ' + JSON.stringify(err));
       return null;
     }
   }
@@ -112,7 +110,87 @@ export class PreferencesStore {
       await this.prefs.delete('server_config');
       await this.prefs.flush();
     } catch (err) {
-      LogUtil.error('Failed to clear server config: ' + JSON.stringify(err));
+      Logger.error('Failed to clear server config: ' + JSON.stringify(err));
+    }
+  }
+
+  async saveServerList(configs: ServerConfig[], includePassword: boolean = true): Promise<void> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return;
+    }
+    try {
+      const serialized: Record<string, Object>[] = [];
+      for (const cfg of configs) {
+        const json: Record<string, Object> = cfg.toJson();
+        if (!includePassword) {
+          json['password'] = '';
+          json['apiKey'] = '';
+        }
+        serialized.push(json);
+      }
+      await this.prefs.put('server_list', JSON.stringify(serialized));
+      await this.prefs.flush();
+      Logger.info('Server list saved: count=' + serialized.length);
+    } catch (err) {
+      Logger.error('Failed to save server list: ' + JSON.stringify(err));
+    }
+  }
+
+  async loadServerList(): Promise<ServerConfig[]> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return [];
+    }
+    try {
+      const raw: string = await this.prefs.get('server_list', '') as string;
+      const list: ServerConfig[] = [];
+      if (raw.length > 0) {
+        const parsed: Object[] = JSON.parse(raw) as Object[];
+        for (const item of parsed) {
+          if (item !== null && item !== undefined && typeof item === 'object') {
+            const cfg: ServerConfig = ServerConfig.fromJson(item as Record<string, Object>);
+            if (cfg.isValid()) {
+              list.push(cfg);
+            }
+          }
+        }
+      }
+      if (list.length === 0) {
+        const legacy: ServerConfig | null = await this.loadServerConfig();
+        if (legacy !== null && legacy.isValid()) {
+          list.push(legacy);
+        }
+      }
+      return list;
+    } catch (err) {
+      Logger.error('Failed to load server list: ' + JSON.stringify(err));
+      return [];
+    }
+  }
+
+  async saveActiveServerId(serverId: string): Promise<void> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return;
+    }
+    try {
+      await this.prefs.put('active_server_id', serverId);
+      await this.prefs.flush();
+    } catch (err) {
+      Logger.error('Failed to save active_server_id: ' + JSON.stringify(err));
+    }
+  }
+
+  async loadActiveServerId(): Promise<string> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return '';
+    }
+    try {
+      return await this.prefs.get('active_server_id', '') as string;
+    } catch (_err) {
+      return '';
     }
   }
 
@@ -125,7 +203,7 @@ export class PreferencesStore {
       await this.prefs.put(AppConstants.KEY_POLLING_INTERVAL, intervalMs);
       await this.prefs.flush();
     } catch (err) {
-      LogUtil.error('Failed to save polling interval: ' + JSON.stringify(err));
+      Logger.error('Failed to save polling interval: ' + JSON.stringify(err));
     }
   }
 
@@ -144,30 +222,30 @@ export class PreferencesStore {
   async saveRememberPassword(remember: boolean): Promise<void> {
     await this.waitForInit();
     if (this.prefs === null) {
-      LogUtil.error('saveRememberPassword: prefs is null');
+      Logger.error('saveRememberPassword: prefs is null');
       return;
     }
     try {
       await this.prefs.put('remember_password', remember);
       await this.prefs.flush();
-      LogUtil.info('remember_password saved: ' + remember);
+      Logger.info('remember_password saved: ' + remember);
     } catch (err) {
-      LogUtil.error('Failed to save remember_password: ' + JSON.stringify(err));
+      Logger.error('Failed to save remember_password: ' + JSON.stringify(err));
     }
   }
 
   async loadRememberPassword(): Promise<boolean> {
     await this.waitForInit();
     if (this.prefs === null) {
-      LogUtil.error('loadRememberPassword: prefs is null');
+      Logger.error('loadRememberPassword: prefs is null');
       return true; // 默认记住密码
     }
     try {
       const value: boolean = await this.prefs.get('remember_password', true) as boolean;
-      LogUtil.info('remember_password loaded: ' + value);
+      Logger.info('remember_password loaded: ' + value);
       return value;
     } catch (err) {
-      LogUtil.error('Failed to load remember_password: ' + JSON.stringify(err));
+      Logger.error('Failed to load remember_password: ' + JSON.stringify(err));
       return true;
     }
   }

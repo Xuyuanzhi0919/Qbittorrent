@@ -1,33 +1,192 @@
-import { describe, beforeAll, beforeEach, afterEach, afterAll, it, expect } from '@ohos/hypium';
+import { describe, it, expect } from '@ohos/hypium';
+import { FormatUtils } from '../main/ets/common/utils/FormatUtils';
+import { TorrentInfo } from '../main/ets/model/TorrentInfo';
+import { TransferInfo } from '../main/ets/model/TransferInfo';
+import { SyncMainData } from '../main/ets/model/SyncMainData';
+import { TorrentPeer } from '../main/ets/model/TorrentPeer';
+import { ServerConfig } from '../main/ets/model/ServerConfig';
+import { RssFeed } from '../main/ets/model/RssFeed';
+import { SearchPlugin, SearchResultItem } from '../main/ets/model/SearchResult';
+import { HttpClient } from '../main/ets/network/HttpClient';
 
 export default function localUnitTest() {
-  describe('localUnitTest', () => {
-    // Defines a test suite. Two parameters are supported: test suite name and test suite function.
-    beforeAll(() => {
-      // Presets an action, which is performed only once before all test cases of the test suite start.
-      // This API supports only one parameter: preset action function.
+  describe('FormatUtilsTests', () => {
+    it('formats file sizes and guards invalid numbers', 0, () => {
+      expect(FormatUtils.formatFileSize(0)).assertEqual('0 B');
+      expect(FormatUtils.formatFileSize(-10)).assertEqual('0 B');
+      expect(FormatUtils.formatFileSize(Number.NaN)).assertEqual('0 B');
+      expect(FormatUtils.formatFileSize(1024)).assertEqual('1.0 KB');
+      expect(FormatUtils.formatFileSize(1024 * 1024)).assertEqual('1.0 MB');
     });
-    beforeEach(() => {
-      // Presets an action, which is performed before each unit test case starts.
-      // The number of execution times is the same as the number of test cases defined by **it**.
-      // This API supports only one parameter: preset action function.
+
+    it('formats progress, eta, ratio and duration safely', 0, () => {
+      expect(FormatUtils.formatProgress(0.5)).assertEqual('50.0%');
+      expect(FormatUtils.formatProgress(1.5)).assertEqual('100.0%');
+      expect(FormatUtils.formatProgress(Number.NaN)).assertEqual('0.0%');
+      expect(FormatUtils.formatEta(8640000)).assertEqual('∞');
+      expect(FormatUtils.formatEta(-1)).assertEqual('∞');
+      expect(FormatUtils.formatEta(45)).assertEqual('45秒');
+      expect(FormatUtils.formatRatio(-1)).assertEqual('∞');
+      expect(FormatUtils.formatDuration(-5)).assertEqual('0秒');
     });
-    afterEach(() => {
-      // Presets a clear action, which is performed after each unit test case ends.
-      // The number of execution times is the same as the number of test cases defined by **it**.
-      // This API supports only one parameter: clear action function.
+  });
+
+  describe('ModelTests', () => {
+    it('supports qBittorrent 4.x and 5.x torrent states and incremental applyJson', 0, () => {
+      const t4: TorrentInfo = new TorrentInfo();
+      t4.state = 'pausedUP';
+      expect(t4.isCompleted()).assertTrue();
+      expect(t4.isPaused()).assertTrue();
+
+      const t5: TorrentInfo = new TorrentInfo();
+      t5.state = 'stoppedUP';
+      expect(t5.isCompleted()).assertTrue();
+      expect(t5.isPaused()).assertTrue();
+
+      const torrent: TorrentInfo = TorrentInfo.fromJson({
+        'hash': 'abc123',
+        'name': 'Ubuntu ISO',
+        'size': 1000,
+        'dlspeed': 500
+      });
+      torrent.applyJson({ 'dlspeed': 800 });
+      expect(torrent.name).assertEqual('Ubuntu ISO');
+      expect(torrent.size).assertEqual(1000);
+      expect(torrent.dlspeed).assertEqual(800);
     });
-    afterAll(() => {
-      // Presets a clear action, which is performed after all test cases of the test suite end.
-      // This API supports only one parameter: clear action function.
+
+    it('merges TransferInfo incremental server_state patches without zeroing fields', 0, () => {
+      const info: TransferInfo = TransferInfo.fromJson({
+        'dl_info_speed': 1024,
+        'up_info_speed': 256,
+        'dht_nodes': 320,
+        'connection_status': 'connected'
+      });
+      info.applyJson({ 'dl_info_speed': 2048 });
+      expect(info.dl_info_speed).assertEqual(2048);
+      expect(info.up_info_speed).assertEqual(256);
+      expect(info.dht_nodes).assertEqual(320);
+      expect(info.connection_status).assertEqual('connected');
     });
-    it('assertContain', 0, () => {
-      // Defines a test case. This API supports three parameters: test case name, filter parameter, and test case function.
-      let a = 'abc';
-      let b = 'b';
-      // Defines a variety of assertion methods, which are used to declare expected boolean conditions.
-      expect(a).assertContain(b);
-      expect(a).assertEqual(a);
+
+    it('parses SyncMainData safely when optional fields are null or partial', 0, () => {
+      const serverStatePatch: Record<string, Object> = { 'dl_info_speed': 4096 };
+      const sync: SyncMainData = SyncMainData.fromJson({
+        'rid': 12,
+        'full_update': false,
+        'server_state': serverStatePatch
+      });
+      expect(sync.rid).assertEqual(12);
+      expect(sync.full_update).assertFalse();
+      expect(sync.server_state_patch !== null).assertTrue();
+    });
+
+    it('merges TorrentPeer incremental updates without losing ip/port/client', 0, () => {
+      const peer: TorrentPeer = TorrentPeer.fromJson({
+        'ip': '192.168.1.50',
+        'port': 51413,
+        'client': 'qBittorrent/5.0',
+        'dl_speed': 1000
+      }, '192.168.1.50:51413');
+      peer.applyJson({ 'dl_speed': 5000, 'progress': 0.75 });
+      expect(peer.ip).assertEqual('192.168.1.50');
+      expect(peer.port).assertEqual(51413);
+      expect(peer.client).assertEqual('qBittorrent/5.0');
+      expect(peer.dl_speed).assertEqual(5000);
+      expect(peer.progress).assertEqual(0.75);
+    });
+
+    it('validates ServerConfig multi-server fields and parses safely', 0, () => {
+      const cfg: ServerConfig = ServerConfig.fromJson({
+        'url': 'http://127.0.0.1:8080/',
+        'username': 'admin',
+        'apiKey': 'secret',
+        'name': '家庭 NAS'
+      });
+      expect(cfg.isValid()).assertTrue();
+      expect(cfg.getDisplayName()).assertEqual('家庭 NAS');
+      expect(cfg.id).assertEqual('http://127.0.0.1:8080|admin');
+      expect(cfg.password).assertEqual('');
+
+      const fallbackName: ServerConfig = new ServerConfig('http://192.168.1.50:8080', 'admin');
+      expect(fallbackName.getDisplayName()).assertEqual('192.168.1.50:8080');
+    });
+
+    it('parses TorrentInfo strategy flags and TransferInfo disk/alt-speed fields', 0, () => {
+      const t: TorrentInfo = TorrentInfo.fromJson({
+        'hash': 'h1',
+        'seq_dl': true,
+        'f_l_piece_prio': true,
+        'force_start': true,
+        'super_seeding': false
+      });
+      expect(t.seq_dl).assertTrue();
+      expect(t.f_l_piece_prio).assertTrue();
+      expect(t.force_start).assertTrue();
+      expect(t.super_seeding).assertFalse();
+
+      const xfer: TransferInfo = TransferInfo.fromJson({
+        'free_space_on_disk': 28724928512,
+        'use_alt_speed_limits': true,
+        'alltime_dl': 100000
+      });
+      expect(xfer.free_space_on_disk).assertEqual(28724928512);
+      expect(xfer.use_alt_speed_limits).assertTrue();
+      expect(xfer.alltime_dl).assertEqual(100000);
+    });
+
+    it('parses nested RssFeed tree and SearchResult models', 0, () => {
+      const articleObj: Record<string, Object> = {
+        'id': 'a1',
+        'title': 'Ubuntu 24.04 Release',
+        'date': '2026-06-01',
+        'torrentURL': 'magnet:?xt=urn:btih:123'
+      };
+      const feedObj: Record<string, Object> = {
+        'url': 'https://example.com/rss.xml',
+        'uid': 'u1',
+        'articles': [articleObj]
+      };
+      const folderObj: Record<string, Object> = {
+        'LinuxFeed': feedObj
+      };
+      const rootObj: Record<string, Object> = {
+        'Folder': folderObj
+      };
+      const feeds: RssFeed[] = RssFeed.parseFeeds(rootObj);
+      expect(feeds.length).assertEqual(1);
+      expect(feeds[0].path).assertEqual('Folder\\LinuxFeed');
+      expect(feeds[0].articles.length).assertEqual(1);
+      expect(feeds[0].articles[0].torrentURL).assertEqual('magnet:?xt=urn:btih:123');
+
+      const plugin: SearchPlugin = SearchPlugin.fromJson({ 'name': 'piratebay', 'fullName': 'The Pirate Bay', 'enabled': true });
+      expect(plugin.enabled).assertTrue();
+      expect(plugin.fullName).assertEqual('The Pirate Bay');
+
+      const res: SearchResultItem = SearchResultItem.fromJson({
+        'fileName': 'Test.iso',
+        'fileUrl': 'magnet:?xt=urn:btih:abc',
+        'fileSize': 1048576,
+        'nbSeeders': 42,
+        'nbLeechers': 5
+      });
+      expect(res.nbSeeders).assertEqual(42);
+      expect(res.fileSize).assertEqual(1048576);
+    });
+  });
+
+  describe('HttpClientCookieTests', () => {
+    it('extracts exact SID cookie across header variants', 0, () => {
+      expect(HttpClient.parseSidCookiePair('SID=abc123XYZ; HttpOnly; Path=/; SameSite=Strict'))
+        .assertEqual('SID=abc123XYZ');
+      expect(HttpClient.parseSidCookiePair('QBT_SID_8181=mQaBpC3bRYVVbuVvqZ+fdOxojipTTFQG; HttpOnly; SameSite=Lax; expires=Wed, 16-Dec-2026 05:09:19 GMT; path=/'))
+        .assertEqual('QBT_SID_8181=mQaBpC3bRYVVbuVvqZ+fdOxojipTTFQG');
+      expect(HttpClient.parseSidCookiePair('other=1, SID=token_456; Path=/, theme=dark'))
+        .assertEqual('SID=token_456');
+      expect(HttpClient.parseSidCookiePair('X-Request-Sid=noise; SID=realToken789; Path=/'))
+        .assertEqual('SID=realToken789');
+      expect(HttpClient.parseSidCookiePair('Path=/; HttpOnly'))
+        .assertEqual('');
     });
   });
 }

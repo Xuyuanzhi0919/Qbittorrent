@@ -1,4 +1,5 @@
-import { QbittorrentService, TorrentFilter } from '../service/QbittorrentService';
+import { iconTint } from '../components/PageHeading';
+import { QbittorrentService } from '../service/QbittorrentService';
 import { TorrentInfo } from '../model/TorrentInfo';
 import { TorrentListItem } from '../components/TorrentListItem';
 import { AppConstants } from '../common/constants/AppConstants';
@@ -9,23 +10,20 @@ import { DemoDataProvider } from '../mock/DemoDataProvider';
 export struct TorrentListPage {
   private service: QbittorrentService = AppService.getService();
   private contentScroller: Scroller = new Scroller();
+  @StorageProp('darkMode') darkMode: boolean = false;
   @StorageLink('guestMode') guestMode: boolean = false;
   @StorageLink('rootTabBarReserveHeight') rootTabBarReserveHeight: number = 0;
+  @StorageLink('currentTabIndex') @Watch('onPollingContextChanged') currentTabIndex: number = 0;
+  @StorageLink('isAppForeground') @Watch('onPollingContextChanged') isAppForeground: boolean = true;
+  @StorageLink('pollingInterval') @Watch('onPollingContextChanged') pollingInterval: number = AppConstants.DEFAULT_POLLING_INTERVAL;
   @StorageLink('downloadTabScrollToTopToken') @Watch('onScrollToTopRequested') downloadTabScrollToTopToken: number = 0;
   @StorageLink('torrentListRefreshToken') @Watch('onRefreshRequested') torrentListRefreshToken: number = 0;
   private readonly filterTabs: string[] = ['全部', '下载中', '已暂停', '已完成'];
-  private readonly filterValues: string[] = [
-    TorrentFilter.ALL,
-    TorrentFilter.DOWNLOADING,
-    TorrentFilter.PAUSED,
-    TorrentFilter.COMPLETED
-  ];
   private readonly sortLabels: string[] = ['按速率', '最近添加', '剩余时间', '按大小'];
   private readonly sortValues: string[] = ['dlspeed', 'added_on', 'eta', 'size'];
 
   @State torrents: TorrentInfo[] = [];
   @State selectedTab: number = 0;
-  @State currentFilter: string = TorrentFilter.ALL;
   @State currentSort: string = 'dlspeed';
   @State searchQuery: string = '';
   @State selectedTagFilter: string = '';
@@ -46,11 +44,18 @@ export struct TorrentListPage {
   @State isCreatingCategory: boolean = false;
   @State @Watch('onAnySheetChanged') showSetCategorySheet: boolean = false;
   @State isSettingCategory: boolean = false;
+  @State serverTags: string[] = [];
+  @State @Watch('onAnySheetChanged') showTagMgmtSheet: boolean = false;
+  @State newTagNameInput: string = '';
+  @State isCreatingTag: boolean = false;
+  @State @Watch('onAnySheetChanged') showSetTagSheet: boolean = false;
+  @State isSettingTag: boolean = false;
   private readonly hideHeaderThreshold: number = 28;
   private readonly showHeaderThreshold: number = 6;
   private hasQueuedRefresh: boolean = false;
   private queuedRefreshFromPull: boolean = false;
   private demoRefreshTick: number = 0;
+  private pollingTimer: number = -1;
 
   aboutToAppear(): void {
     if (this.guestMode) {
@@ -60,6 +65,7 @@ export struct TorrentListPage {
     }
     this.refreshData(false);
     this.refreshCategories();
+    this.refreshTags();
     this.startAutoRefresh();
   }
 
@@ -69,7 +75,8 @@ export struct TorrentListPage {
   }
 
   private onAnySheetChanged(): void {
-    const anyOpen: boolean = this.showBulkActionSheet || this.showCategoryMgmtSheet || this.showSetCategorySheet;
+    const anyOpen: boolean = this.showBulkActionSheet || this.showCategoryMgmtSheet ||
+      this.showSetCategorySheet || this.showTagMgmtSheet || this.showSetTagSheet;
     AppStorage.setOrCreate('showRootTabBar', !anyOpen);
   }
 
@@ -93,51 +100,31 @@ export struct TorrentListPage {
     }
   }
 
-  private getHeaderReservedHeight(): number {
-    if (this.actionMessage.length > 0) {
-      return 166;
+  private onPollingContextChanged(): void {
+    this.stopAutoRefresh();
+    if (this.currentTabIndex === 1 && this.isAppForeground) {
+      this.refreshData(false);
+      this.startAutoRefresh();
     }
-    return 118;
-  }
-
-  private getFilterPanelHeight(): number {
-    // base: outer padding(28) + header row(44) + space(12) + sort row(35) + space(12)
-    let h: number = 131;
-    if (this.getPanelTagOptions().length > 0) {
-      h += 76; // label row(20) + space(8) + chips row(36) + space(12)
-    }
-    if (this.categories.length > 0) {
-      h += 84; // label+管理 row(28) + space(8) + scroll chips row(36) + space(12)
-    }
-    return h;
-  }
-
-  private getTopToolsContainerHeight(): number {
-    if (!this.headerVisible) {
-      return 0;
-    }
-
-    let height: number = 62 + 46 + 44 + 36 + 24 + 12;
-    if (this.actionMessage.length > 0) {
-      height += 52;
-    }
-    if (this.showFilterPanel && this.torrents.length > 0) {
-      height += this.getFilterPanelHeight();
-    }
-    if (this.selectionMode && this.torrents.length > 0) {
-      height += 72;
-    }
-    return height;
   }
 
   private startAutoRefresh(): void {
-    this.service.startPolling(AppConstants.DEFAULT_POLLING_INTERVAL, () => {
-      this.refreshData(false);
-    });
+    if (this.currentTabIndex !== 1 || !this.isAppForeground) {
+      return;
+    }
+    if (this.pollingTimer === -1) {
+      const interval: number = this.pollingInterval >= 1000 ? this.pollingInterval : AppConstants.DEFAULT_POLLING_INTERVAL;
+      this.pollingTimer = setInterval(() => {
+        this.refreshData(false);
+      }, interval);
+    }
   }
 
   private stopAutoRefresh(): void {
-    this.service.stopPolling();
+    if (this.pollingTimer !== -1) {
+      clearInterval(this.pollingTimer);
+      this.pollingTimer = -1;
+    }
   }
 
   private async refreshData(fromPull: boolean): Promise<void> {
@@ -168,9 +155,7 @@ export struct TorrentListPage {
     }
 
     try {
-      const filter: string = this.currentFilter === TorrentFilter.ALL ? '' : this.currentFilter;
-      const nextTorrents: TorrentInfo[] = await this.service.fetchTorrentList(filter, this.currentSort);
-      this.torrents = nextTorrents;
+      this.torrents = await this.service.fetchTorrentList();
       this.trimSelection();
     } finally {
       const shouldRefreshAgain: boolean = this.hasQueuedRefresh;
@@ -191,27 +176,23 @@ export struct TorrentListPage {
     }
   }
 
-  private async changeFilter(index: number): Promise<void> {
+  private changeFilter(index: number): void {
     this.selectedTab = index;
-    this.currentFilter = this.filterValues[index];
     this.clearSelectionState();
-    this.headerVisible = true;
-    this.contentScroller.scrollEdge(Edge.Top);
-    await this.refreshData(false);
+    this.onScrollToTopRequested();
   }
 
-  private async changeSort(index: number): Promise<void> {
+  private changeSort(index: number): void {
     this.currentSort = this.sortValues[index];
-    this.headerVisible = true;
-    this.contentScroller.scrollEdge(Edge.Top);
-    await this.refreshData(false);
+    this.onScrollToTopRequested();
   }
 
   private trimSelection(): void {
     const next: string[] = [];
     let i: number = 0;
     while (i < this.selectedHashes.length) {
-      if (this.findTorrent(this.selectedHashes[i]) !== null) {
+      const torrent = this.findTorrent(this.selectedHashes[i]);
+      if (torrent !== null && this.matchesTab(torrent, this.selectedTab)) {
         next.push(this.selectedHashes[i]);
       }
       i += 1;
@@ -233,6 +214,23 @@ export struct TorrentListPage {
     return null;
   }
 
+  private matchesTab(torrent: TorrentInfo, index: number): boolean {
+    if (index === 1) {
+      return torrent.isDownloading();
+    }
+    if (index === 2) {
+      return torrent.isPaused();
+    }
+    if (index === 3) {
+      return torrent.isCompleted();
+    }
+    return true;
+  }
+
+  private tabCount(index: number): number {
+    return this.torrents.filter((torrent: TorrentInfo) => this.matchesTab(torrent, index)).length;
+  }
+
   private getVisibleTorrents(): TorrentInfo[] {
     const visible: TorrentInfo[] = [];
     const keyword: string = this.searchQuery.trim().toLowerCase();
@@ -241,11 +239,11 @@ export struct TorrentListPage {
     while (i < this.torrents.length) {
       const torrent: TorrentInfo = this.torrents[i];
 
-      if (keyword.length > 0 && !this.matchesKeyword(torrent, keyword)) {
+      if (!this.matchesTab(torrent, this.selectedTab) || (keyword.length > 0 && !this.matchesKeyword(torrent, keyword))) {
         i += 1;
         continue;
       }
-      if (this.selectedTagFilter.length > 0 && !torrent.tags.includes(this.selectedTagFilter)) {
+      if (this.selectedTagFilter.length > 0 && !this.matchesTag(torrent, this.selectedTagFilter)) {
         i += 1;
         continue;
       }
@@ -262,7 +260,7 @@ export struct TorrentListPage {
   }
 
   private compareVisibleTorrents(a: TorrentInfo, b: TorrentInfo): number {
-    if (this.currentFilter === TorrentFilter.ALL) {
+    if (this.selectedTab === 0) {
       const rankDiff: number = this.getTorrentDisplayRank(a) - this.getTorrentDisplayRank(b);
       if (rankDiff !== 0) {
         return rankDiff;
@@ -307,6 +305,19 @@ export struct TorrentListPage {
       return 2;
     }
     return 3;
+  }
+
+  private matchesTag(torrent: TorrentInfo, targetTag: string): boolean {
+    if (torrent.tags.length === 0) {
+      return false;
+    }
+    const parts: string[] = torrent.tags.split(',');
+    for (const part of parts) {
+      if (part.trim() === targetTag) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private matchesKeyword(torrent: TorrentInfo, keyword: string): boolean {
@@ -369,6 +380,7 @@ export struct TorrentListPage {
     if (this.showFilterPanel) {
       this.contentScroller.scrollEdge(Edge.Top);
       this.refreshCategories();
+      this.refreshTags();
     }
   }
 
@@ -377,6 +389,77 @@ export struct TorrentListPage {
       return;
     }
     this.categories = await this.service.fetchCategories();
+  }
+
+  private async refreshTags(): Promise<void> {
+    if (this.guestMode) {
+      return;
+    }
+    this.serverTags = await this.service.fetchTags();
+  }
+
+  private async handleCreateTag(): Promise<void> {
+    const name: string = this.newTagNameInput.trim();
+    if (name.length === 0 || this.isCreatingTag) {
+      return;
+    }
+    this.isCreatingTag = true;
+    const ok: boolean = await this.service.createTags([name]);
+    this.isCreatingTag = false;
+    if (ok) {
+      this.newTagNameInput = '';
+      await this.refreshTags();
+    } else {
+      this.actionMessage = '创建标签失败';
+    }
+  }
+
+  private async handleDeleteTag(name: string): Promise<void> {
+    const ok: boolean = await this.service.deleteTags([name]);
+    if (ok) {
+      if (this.selectedTagFilter === name) {
+        this.selectedTagFilter = '';
+      }
+      await this.refreshTags();
+    } else {
+      this.actionMessage = '删除标签失败';
+    }
+  }
+
+  private async handleBatchAddTag(tag: string): Promise<void> {
+    if (this.isSettingTag || this.selectedHashes.length === 0) {
+      return;
+    }
+    this.isSettingTag = true;
+    const ok: boolean = await this.service.addTags(this.selectedHashes, [tag]);
+    this.isSettingTag = false;
+    this.showSetTagSheet = false;
+    if (ok) {
+      this.actionMessage = `已为选中任务添加标签「${tag}」`;
+      this.selectedHashes = [];
+      this.selectionMode = false;
+      await this.refreshData(false);
+    } else {
+      this.actionMessage = '添加标签失败';
+    }
+  }
+
+  private async handleBatchRemoveTag(tag: string): Promise<void> {
+    if (this.isSettingTag || this.selectedHashes.length === 0) {
+      return;
+    }
+    this.isSettingTag = true;
+    const ok: boolean = await this.service.removeTags(this.selectedHashes, [tag]);
+    this.isSettingTag = false;
+    this.showSetTagSheet = false;
+    if (ok) {
+      this.actionMessage = `已移除标签「${tag}」`;
+      this.selectedHashes = [];
+      this.selectionMode = false;
+      await this.refreshData(false);
+    } else {
+      this.actionMessage = '移除标签失败';
+    }
   }
 
   private async handleCreateCategory(): Promise<void> {
@@ -457,6 +540,11 @@ export struct TorrentListPage {
       this.showSetCategorySheet = true;
       return;
     }
+    if (action === 'setTag') {
+      this.refreshTags();
+      this.showSetTagSheet = true;
+      return;
+    }
     this.pendingBulkAction = action;
     this.showBulkActionSheet = true;
   }
@@ -512,45 +600,8 @@ export struct TorrentListPage {
     return '确认暂停';
   }
 
-  private getModeBadgeText(): string {
-    if (this.showBulkActionSheet) {
-      return '批量结果';
-    }
-    if (this.showFilterPanel) {
-      return '筛选展开';
-    }
-    if (this.selectionMode) {
-      return '批量模式';
-    }
-    if (this.torrents.length === 0) {
-      return '自动待机';
-    }
-    return '队列视图';
-  }
-
-  private getLeftBadgeText(): string {
-    if (this.torrents.length === 0 && !this.isLoading) {
-      return '暂无任务';
-    }
-    return '实时队列';
-  }
-
-  private getCurrentSortLabel(): string {
-    if (this.showFilterPanel || this.selectedTagFilter.length > 0 || this.selectedCategoryFilter.length > 0) {
-      return '筛选';
-    }
-    let i: number = 0;
-    while (i < this.sortValues.length) {
-      if (this.sortValues[i] === this.currentSort) {
-        return '筛选';
-      }
-      i += 1;
-    }
-    return '筛选';
-  }
-
   private isFilterActive(): boolean {
-    return this.showFilterPanel || this.selectedTagFilter.length > 0 || this.selectedCategoryFilter.length > 0;
+    return this.showFilterPanel || this.currentSort !== this.sortValues[0] || this.selectedTagFilter.length > 0 || this.selectedCategoryFilter.length > 0;
   }
 
   private shouldResumeSelection(): boolean {
@@ -571,6 +622,12 @@ export struct TorrentListPage {
 
   private getPanelTagOptions(): string[] {
     const values: string[] = [];
+    for (const st of this.serverTags) {
+      const trimmed: string = st.trim();
+      if (trimmed.length > 0 && values.indexOf(trimmed) < 0) {
+        values.push(trimmed);
+      }
+    }
     let i: number = 0;
     while (i < this.torrents.length) {
       const tagLine: string = this.torrents[i].tags;
@@ -581,27 +638,8 @@ export struct TorrentListPage {
           const tag: string = tags[j].trim();
           if (tag.length > 0 && values.indexOf(tag) < 0) {
             values.push(tag);
-            if (values.length >= 2) {
-              return values;
-            }
           }
           j += 1;
-        }
-      }
-      i += 1;
-    }
-    return values;
-  }
-
-  private getPanelCategoryOptions(): string[] {
-    const values: string[] = [];
-    let i: number = 0;
-    while (i < this.torrents.length) {
-      const category: string = this.torrents[i].category.trim();
-      if (category.length > 0 && values.indexOf(category) < 0) {
-        values.push(category);
-        if (values.length >= 2) {
-          return values;
         }
       }
       i += 1;
@@ -623,7 +661,8 @@ export struct TorrentListPage {
   }
 
   private getTorrentRenderKey(torrent: TorrentInfo): string {
-    return torrent.hash;
+    // ForEach retains the object captured by a row until its key changes.
+    return `${torrent.hash}:${torrent.state}:${torrent.name}:${torrent.progress}:${torrent.dlspeed}:${torrent.upspeed}:${torrent.eta}:${torrent.size}`;
   }
 
   private openTorrent(hash: string): void {
@@ -642,20 +681,6 @@ export struct TorrentListPage {
 
   build() {
     Stack() {
-      Column() {
-        Row()
-          .width('100%')
-          .height(440)
-          .linearGradient({
-            angle: 180,
-            colors: [[$r('app.color.page_gradient_top'), 0], [$r('app.color.page_gradient_mid'), 0.5], [$r('app.color.page_background'), 1]]
-          })
-        Blank()
-      }
-      .width('100%')
-      .height('100%')
-      .backgroundColor($r('app.color.page_background'))
-
       Column({ space: 0 }) {
         Column() {
           Column({ space: 12 }) {
@@ -677,10 +702,10 @@ export struct TorrentListPage {
             }
           }
           .width('100%')
-          .padding({ left: 20, right: 20, top: 62, bottom: 12 })
+          .padding({ left: 16, right: 16, top: 56, bottom: 12 })
         }
         .width('100%')
-        .height(this.getTopToolsContainerHeight())
+        .visibility(this.headerVisible ? Visibility.Visible : Visibility.None)
         .opacity(this.headerVisible ? 1 : 0)
         .clip(true)
         .animation({
@@ -697,10 +722,11 @@ export struct TorrentListPage {
                 .height(this.rootTabBarReserveHeight)
             }
             .width('100%')
-            .padding({ left: 20, right: 20, top: 0, bottom: 0 })
+            .padding({ left: 16, right: 16, top: 0, bottom: 0 })
           }
           .scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.Spring)
+          .align(Alignment.Top)
           .onDidScroll((_xOffset: number, _yOffset: number) => {
             this.updateHeaderVisibility();
           })
@@ -717,7 +743,8 @@ export struct TorrentListPage {
       }
       .width('100%')
       .height('100%')
-      .blur(this.showBulkActionSheet || this.showCategoryMgmtSheet || this.showSetCategorySheet ? 16 : 0)
+      .blur(this.showBulkActionSheet || this.showCategoryMgmtSheet || this.showSetCategorySheet ||
+        this.showTagMgmtSheet || this.showSetTagSheet ? 16 : 0)
       .animation({ duration: 220, curve: Curve.EaseOut })
 
       Column() {
@@ -765,6 +792,12 @@ export struct TorrentListPage {
       if (this.showSetCategorySheet) {
         this.setCategorySheet()
       }
+      if (this.showTagMgmtSheet) {
+        this.tagMgmtSheet()
+      }
+      if (this.showSetTagSheet) {
+        this.setTagSheet()
+      }
     }
     .width('100%')
     .height('100%')
@@ -789,11 +822,11 @@ export struct TorrentListPage {
     }
     .width('100%')
     .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-    .backgroundColor($r('app.color.glass_bg_card'))
+    .backgroundColor($r('app.color.card_background'))
     .backdropBlur(20)
     .border({
       width: 1,
-      color: $r('app.color.glass_border')
+      color: $r('app.color.dashboard_border')
     })
     .borderRadius(16)
     .alignItems(VerticalAlign.Center)
@@ -801,172 +834,62 @@ export struct TorrentListPage {
 
   @Builder
   headerSection() {
-    Row() {
-      Text('下载管理')
-        .fontSize(28)
-        .fontWeight(FontWeight.Bold)
-        .letterSpacing(-0.5)
-        .fontColor($r('app.color.text_primary'))
+    Row({ space: 8 }) {
+      Text('下载管理').fontSize(26).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).layoutWeight(1)
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      Row({ space: 5 }) {
+        Image($r('app.media.tp_filter')).width(14).height(14).supportSvg2(true).colorFilter(iconTint(this.darkMode))
+        Text('筛选').fontSize(12)
+          .fontColor(this.isFilterActive() ? $r('app.color.accent_color') : $r('app.color.text_primary'))
+      }
+      .padding({ left: 12, right: 12 }).height(30).backgroundColor($r('app.color.card_background')).borderRadius(20)
+      .border({ width: 1, color: $r('app.color.dashboard_border') })
+      .onClick(() => { this.toggleFilterPanel(); })
+      Row({ space: 5 }) {
+        Image(this.torrents.length === 0 ? $r('app.media.tp_plus') : $r('app.media.tp_multi'))
+          .width(14).height(14).supportSvg2(true).colorFilter(iconTint(this.darkMode))
+        Text(this.torrents.length === 0 ? '添加' : (this.selectionMode ? '取消' : '多选'))
+          .fontSize(12).fontColor($r('app.color.text_primary'))
+      }
+      .padding({ left: 12, right: 12 }).height(30).backgroundColor($r('app.color.card_background')).borderRadius(20)
+      .border({ width: 1, color: $r('app.color.dashboard_border') })
+      .onClick(() => { this.toggleSelectionMode(); })
     }
-    .width('100%')
-    .height(46)
-    .opacity(this.headerVisible ? 1 : 0)
-    .translate({ x: 0, y: this.headerVisible ? 0 : -14 })
-    .alignItems(VerticalAlign.Center)
-    .justifyContent(FlexAlign.Start)
-    .animation({
-      duration: 260,
-      curve: Curve.Friction
-    })
+    .height(37)
   }
 
   @Builder
   segmentSection() {
     Row({ space: 8 }) {
-      ForEach(this.filterTabs, (tab: string, index?: number) => {
-        if (index !== undefined) {
-          Row({ space: 4 }) {
-            if (index === 0) {
-              SymbolGlyph($r('sys.symbol.list_bullet'))
-                .fontSize(13)
-                .fontColor([this.selectedTab === index ? $r('app.color.tab_active_fg') : $r('app.color.tab_inactive_fg')])
-            } else if (index === 1) {
-              SymbolGlyph($r('sys.symbol.arrow_down_circle'))
-                .fontSize(13)
-                .fontColor([this.selectedTab === index ? $r('app.color.tab_active_fg') : $r('app.color.tab_inactive_fg')])
-            } else if (index === 2) {
-              SymbolGlyph($r('sys.symbol.pause_circle'))
-                .fontSize(13)
-                .fontColor([this.selectedTab === index ? $r('app.color.tab_active_fg') : $r('app.color.tab_inactive_fg')])
-            } else {
-              SymbolGlyph($r('sys.symbol.checkmark_circle'))
-                .fontSize(13)
-                .fontColor([this.selectedTab === index ? $r('app.color.tab_active_fg') : $r('app.color.tab_inactive_fg')])
-            }
-            Text(tab)
-              .fontSize(11)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.selectedTab === index ? $r('app.color.tab_active_fg') : $r('app.color.tab_inactive_fg'))
-          }
-          .layoutWeight(1)
-          .height(36)
-          .justifyContent(FlexAlign.Center)
-          .alignItems(VerticalAlign.Center)
-          .backgroundColor(this.selectedTab === index ? $r('app.color.tab_active_bg') : $r('app.color.glass_bg_card'))
-          .backdropBlur(this.selectedTab === index ? 0 : 20)
-          .border({
-            width: this.selectedTab === index ? 0 : 1,
-            color: $r('app.color.glass_border')
-          })
-          .borderRadius(999)
-          .onClick(() => {
-            this.changeFilter(index);
-          })
-        }
-      }, (tab: string, index?: number) => `${index}`)
+      ForEach(this.filterTabs, (tab: string, index: number) => {
+        Text(`${tab} ${this.tabCount(index)}`).minFontSize(10).maxFontSize(12)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor(this.selectedTab === index ? Color.White : $r('app.color.text_secondary'))
+          .fontWeight(this.selectedTab === index ? FontWeight.Bold : FontWeight.Medium)
+          .layoutWeight(1).textAlign(TextAlign.Center).height(32).borderRadius(99)
+          .backgroundColor(this.selectedTab === index ? $r('app.color.accent_color') : $r('app.color.card_background'))
+          .border({ width: this.selectedTab === index ? 0 : 1, color: $r('app.color.dashboard_border') })
+          .onClick(() => { this.changeFilter(index); })
+      }, (tab: string) => tab)
     }
-    .width('100%')
   }
 
   @Builder
   toolbarSection() {
     Row({ space: 8 }) {
-      Row({ space: 8 }) {
-        SymbolGlyph($r('sys.symbol.magnifyingglass'))
-          .fontSize(15)
-          .fontColor([$r('app.color.tab_inactive_fg')])
-        TextInput({ placeholder: '搜索任务、标签或分类', text: this.searchQuery })
-          .placeholderFont({ size: 11, weight: FontWeight.Normal })
-          .placeholderColor($r('app.color.tab_inactive_fg'))
-          .fontSize(13)
-          .fontColor($r('app.color.text_primary'))
-          .backgroundColor(Color.Transparent)
-          .layoutWeight(1)
-          .onChange((value: string) => {
-            this.searchQuery = value;
-            this.clearSelectionState();
-            this.headerVisible = true;
-            this.contentScroller.scrollEdge(Edge.Top);
-          })
-        if (this.searchQuery.length > 0) {
-          Row() {
-            Text('×')
-              .fontSize(14)
-              .fontWeight(FontWeight.Bold)
-              .fontColor($r('app.color.text_secondary'))
-          }
-          .width(20)
-          .height(20)
-          .justifyContent(FlexAlign.Center)
-          .alignItems(VerticalAlign.Center)
-          .backgroundColor($r('app.color.dashboard_surface_muted'))
-          .borderRadius(999)
-          .onClick(() => {
-            this.searchQuery = '';
-            this.clearSelectionState();
-            this.headerVisible = true;
-            this.contentScroller.scrollEdge(Edge.Top);
-          })
-        }
-      }
-      .layoutWeight(1)
-      .height(44)
-      .padding({ left: 14, right: 14 })
-      .backgroundColor($r('app.color.glass_bg_card'))
-      .backdropBlur(20)
-      .border({
-        width: 1,
-        color: $r('app.color.glass_border')
-      })
-      .borderRadius(999)
-
-      Row({ space: 5 }) {
-        SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
-          .fontSize(15)
-          .fontColor([this.isFilterActive() ? $r('app.color.accent_color') : $r('app.color.text_primary')])
-        Text(this.getCurrentSortLabel())
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.isFilterActive() ? $r('app.color.accent_color') : $r('app.color.text_primary'))
-      }
-      .height(44)
-      .padding({ left: 12, right: 12 })
-      .backgroundColor(this.isFilterActive() ? $r('app.color.dashboard_surface_info') : $r('app.color.glass_bg_card'))
-      .backdropBlur(20)
-      .border({
-        width: 1,
-        color: this.isFilterActive() ? $r('app.color.download_selected_border') : $r('app.color.glass_border')
-      })
-      .borderRadius(999)
-      .onClick(() => {
-        this.toggleFilterPanel();
-      })
-
-      Row({ space: 5 }) {
-        SymbolGlyph(this.torrents.length === 0 ? $r('sys.symbol.plus') :
-          (this.selectionMode ? $r('sys.symbol.xmark') : $r('sys.symbol.checkmark_circle')))
-          .fontSize(this.torrents.length === 0 ? 15 : 14)
-          .fontColor([$r('app.color.accent_color')])
-        Text(this.torrents.length === 0 ? '添加' : (this.selectionMode ? '取消' : '多选'))
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.accent_color'))
-      }
-      .height(44)
-      .padding({ left: 12, right: 12 })
-      .backgroundColor(this.selectionMode ? $r('app.color.glass_bg_card') : $r('app.color.dashboard_surface_info'))
-      .backdropBlur(20)
-      .border({
-        width: 1,
-        color: this.selectionMode ? $r('app.color.glass_border') : $r('app.color.download_selected_border')
-      })
-      .borderRadius(999)
-      .onClick(() => {
-        this.toggleSelectionMode();
-      })
+      Image($r('app.media.tp_search')).width(16).height(16)
+      TextInput({ placeholder: '搜索任务、标签或分类', text: this.searchQuery })
+        .layoutWeight(1).height(38).padding(0).fontSize(13).fontColor($r('app.color.text_primary'))
+        .placeholderColor($r('app.color.text_hint')).backgroundColor(Color.Transparent)
+        .cancelButton({ style: CancelButtonStyle.INPUT })
+        .onChange((value: string) => {
+          this.searchQuery = value;
+          this.clearSelectionState();
+          this.onScrollToTopRequested();
+        })
     }
-    .width('100%')
-    .alignItems(VerticalAlign.Center)
+    .height(40).padding({ left: 14, right: 12 }).backgroundColor($r('app.color.card_background')).borderRadius(20)
+    .border({ width: 1, color: $r('app.color.dashboard_border') }).borderRadius(14)
   }
 
   @Builder
@@ -1021,7 +944,7 @@ export struct TorrentListPage {
       }
       .width('100%')
 
-      if (this.getPanelTagOptions().length > 0 || this.categories.length > 0) {
+      if (this.getPanelTagOptions().length > 0 || !this.guestMode) {
         Column({ space: 8 }) {
           Row({ space: 8 }) {
             Text('标签')
@@ -1032,47 +955,66 @@ export struct TorrentListPage {
               .fontSize(11)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.accent_color'))
-          }
-
-          Row({ space: 8 }) {
-            Row() {
-              Text('全部标签')
+            Blank()
+            if (!this.guestMode) {
+              Text('管理')
                 .fontSize(11)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(this.selectedTagFilter.length === 0 ? $r('app.color.accent_color') : $r('app.color.text_primary'))
+                .fontColor($r('app.color.accent_color'))
+                .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                .backgroundColor($r('app.color.dashboard_surface_info'))
+                .borderRadius(999)
+                .onClick(() => {
+                  this.showTagMgmtSheet = true;
+                })
             }
-            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-            .backgroundColor(this.selectedTagFilter.length === 0 ? $r('app.color.dashboard_surface_info') : $r('app.color.dashboard_surface_soft'))
-            .border({
-              width: 1,
-              color: this.selectedTagFilter.length === 0 ? $r('app.color.download_selected_border') : $r('app.color.dashboard_border')
-            })
-            .borderRadius(999)
-            .onClick(() => {
-              this.selectedTagFilter = '';
-              this.clearSelectionState();
-            })
+          }
+          .width('100%')
 
-            ForEach(this.getPanelTagOptions(), (tag: string) => {
+          Scroll() {
+            Row({ space: 8 }) {
               Row() {
-                Text(`标签: ${tag}`)
+                Text('全部标签')
                   .fontSize(11)
                   .fontWeight(FontWeight.Medium)
-                  .fontColor(this.selectedTagFilter === tag ? $r('app.color.accent_color') : $r('app.color.text_primary'))
+                  .fontColor(this.selectedTagFilter.length === 0 ? $r('app.color.accent_color') : $r('app.color.text_primary'))
               }
               .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-              .backgroundColor(this.selectedTagFilter === tag ? $r('app.color.dashboard_surface_info') : $r('app.color.dashboard_surface_soft'))
+              .backgroundColor(this.selectedTagFilter.length === 0 ? $r('app.color.dashboard_surface_info') : $r('app.color.dashboard_surface_soft'))
               .border({
                 width: 1,
-                color: this.selectedTagFilter === tag ? $r('app.color.download_selected_border') : $r('app.color.dashboard_border')
+                color: this.selectedTagFilter.length === 0 ? $r('app.color.download_selected_border') : $r('app.color.dashboard_border')
               })
               .borderRadius(999)
               .onClick(() => {
-                this.selectedTagFilter = this.selectedTagFilter === tag ? '' : tag;
+                this.selectedTagFilter = '';
                 this.clearSelectionState();
               })
-            }, (tag: string) => tag)
+
+              ForEach(this.getPanelTagOptions(), (tag: string) => {
+                Row() {
+                  Text(`#${tag}`)
+                    .fontSize(11)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.selectedTagFilter === tag ? $r('app.color.accent_color') : $r('app.color.text_primary'))
+                }
+                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .backgroundColor(this.selectedTagFilter === tag ? $r('app.color.dashboard_surface_info') : $r('app.color.dashboard_surface_soft'))
+                .border({
+                  width: 1,
+                  color: this.selectedTagFilter === tag ? $r('app.color.download_selected_border') : $r('app.color.dashboard_border')
+                })
+                .borderRadius(999)
+                .onClick(() => {
+                  this.selectedTagFilter = this.selectedTagFilter === tag ? '' : tag;
+                  this.clearSelectionState();
+                })
+              }, (tag: string) => tag)
+            }
+            .constraintSize({ minWidth: '100%' })
           }
+          .scrollBar(BarState.Off)
+          .scrollable(ScrollDirection.Horizontal)
           .width('100%')
         }
       }
@@ -1152,11 +1094,11 @@ export struct TorrentListPage {
     }
     .width('100%')
     .padding(14)
-    .backgroundColor($r('app.color.glass_bg_card'))
+    .backgroundColor($r('app.color.card_background'))
     .backdropBlur(24)
     .border({
       width: 1,
-      color: $r('app.color.glass_border')
+      color: $r('app.color.dashboard_border')
     })
     .borderRadius(24)
   }
@@ -1240,6 +1182,26 @@ export struct TorrentListPage {
         })
 
         Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.flag'))
+            .fontSize(14)
+            .fontColor([$r('app.color.text_primary')])
+          Text('标签')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary'))
+        }
+        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .backgroundColor($r('app.color.dashboard_surface_soft'))
+        .border({
+          width: 1,
+          color: $r('app.color.dashboard_border')
+        })
+        .borderRadius(999)
+        .onClick(() => {
+          this.requestBulkAction('setTag');
+        })
+
+        Row({ space: 6 }) {
           SymbolGlyph($r('sys.symbol.trash'))
             .fontSize(14)
             .fontColor([$r('app.color.error_color')])
@@ -1266,47 +1228,18 @@ export struct TorrentListPage {
     .scrollBar(BarState.Off)
     .scrollable(ScrollDirection.Horizontal)
     .width('100%')
-    .backgroundColor($r('app.color.glass_bg_card'))
+    .backgroundColor($r('app.color.card_background'))
     .backdropBlur(20)
     .border({
       width: 1,
-      color: $r('app.color.glass_border')
+      color: $r('app.color.dashboard_border')
     })
     .borderRadius(20)
   }
 
   @Builder
   listSection() {
-    Column({ space: 10 }) {
-      Row() {
-        Column({ space: 4 }) {
-          Text(this.showFilterPanel ? '筛选结果' : (this.torrents.length === 0 ? '空下载队列' : '下载队列'))
-            .fontSize(16)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.text_primary'))
-          Text(this.getListSubtitle())
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_secondary'))
-        }
-        .alignItems(HorizontalAlign.Start)
-
-        Blank()
-
-        Text(this.getListBadgeText())
-          .fontSize(11)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.accent_color'))
-          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-          .backgroundColor($r('app.color.glass_bg_chip'))
-          .border({
-            width: 1,
-            color: $r('app.color.glass_border')
-          })
-          .borderRadius(999)
-      }
-      .width('100%')
-
+    Column({ space: 12 }) {
       if (this.guestMode && this.torrents.length === 0 && !this.isLoading) {
         this.guestEmptySection()
       } else if (this.torrents.length === 0 && !this.isLoading) {
@@ -1316,7 +1249,7 @@ export struct TorrentListPage {
       } else if (this.isLoading && this.torrents.length === 0) {
         this.loadingQueueSection()
       } else {
-        Column({ space: 10 }) {
+        Column({ space: 12 }) {
           ForEach(this.getVisibleTorrents(), (torrent: TorrentInfo) => {
             TorrentListItem({
               torrent: torrent,
@@ -1329,41 +1262,11 @@ export struct TorrentListPage {
                 this.toggleSelection(hash);
               }
             })
-            .transition(
-              TransitionEffect.asymmetric(
-                TransitionEffect.opacity(0)
-                  .combine(TransitionEffect.translate({ y: 20 }))
-                  .animation({ duration: 350, curve: Curve.FastOutSlowIn }),
-                TransitionEffect.opacity(0)
-                  .combine(TransitionEffect.translate({ y: -8 }))
-                  .animation({ duration: 200, curve: Curve.EaseIn })
-              )
-            )
           }, (torrent: TorrentInfo) => this.getTorrentRenderKey(torrent))
         }
-        .width('100%')
-        .transition(
-          TransitionEffect.opacity(0)
-            .combine(TransitionEffect.translate({ y: 12 }))
-            .animation({ duration: 320, curve: Curve.FastOutSlowIn })
-        )
       }
     }
     .width('100%')
-    .padding({ left: 12, right: 12, top: 12, bottom: 12 })
-    .backgroundColor($r('app.color.glass_bg_card'))
-    .backdropBlur(24)
-    .border({
-      width: 1,
-      color: $r('app.color.glass_border')
-    })
-    .borderRadius(24)
-    .shadow({
-      radius: 20,
-      color: '#0F172A14',
-      offsetX: 0,
-      offsetY: 8
-    })
   }
 
   @Builder
@@ -1452,7 +1355,7 @@ export struct TorrentListPage {
     .backgroundColor($r('app.color.glass_bg_chip'))
     .border({
       width: 1,
-      color: $r('app.color.glass_border')
+      color: $r('app.color.dashboard_border')
     })
     .borderRadius(20)
   }
@@ -1530,7 +1433,7 @@ export struct TorrentListPage {
     .backgroundColor($r('app.color.glass_bg_chip'))
     .border({
       width: 1,
-      color: $r('app.color.glass_border')
+      color: $r('app.color.dashboard_border')
     })
     .borderRadius(22)
     .alignItems(HorizontalAlign.Center)
@@ -1596,7 +1499,7 @@ export struct TorrentListPage {
     .backgroundColor($r('app.color.glass_bg_chip'))
     .border({
       width: 1,
-      color: $r('app.color.glass_border')
+      color: $r('app.color.dashboard_border')
     })
     .borderRadius(22)
     .alignItems(HorizontalAlign.Center)
@@ -1696,38 +1599,6 @@ export struct TorrentListPage {
     }
     .width('100%')
     .height('100%')
-  }
-
-  private getListSubtitle(): string {
-    if (this.guestMode) {
-      return '演示队列支持搜索和筛选，不会操作真实服务器';
-    }
-    if (this.torrents.length === 0 && !this.isLoading) {
-      return '当前没有活跃或排队中的下载任务';
-    }
-    if (this.showFilterPanel) {
-      return '按速率、标签和状态快速定位任务';
-    }
-    if (this.selectionMode) {
-      return `${this.getSelectedCount()} 个任务已加入批量操作`;
-    }
-    return '搜索、筛选、排序并批量操作';
-  }
-
-  private getListBadgeText(): string {
-    if (this.guestMode) {
-      return `演示 ${this.getVisibleTorrents().length} 项`;
-    }
-    if (this.showBulkActionSheet) {
-      return '待确认';
-    }
-    if (this.showFilterPanel) {
-      return `筛选后 ${this.getVisibleTorrents().length} 项`;
-    }
-    if (this.torrents.length === 0 && !this.isLoading) {
-      return '0 项';
-    }
-    return '队列视图';
   }
 
   @Builder
@@ -1997,5 +1868,94 @@ export struct TorrentListPage {
     }
     .width('100%')
     .height('100%')
+  }
+
+  @Builder
+  tagMgmtSheet() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column().width('100%').height('100%').backgroundColor($r('app.color.download_overlay'))
+        .onClick(() => { this.showTagMgmtSheet = false; })
+      Column({ space: 14 }) {
+        Row() {
+          Text('标签管理').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+          Blank()
+          Text('完成').fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
+            .onClick(() => { this.showTagMgmtSheet = false; })
+        }.width('100%')
+        Row({ space: 8 }) {
+          TextInput({ placeholder: '输入新标签名称…', text: this.newTagNameInput })
+            .layoutWeight(1).height(44).backgroundColor($r('app.color.dashboard_surface_soft')).borderRadius(12)
+            .onChange((v: string) => { this.newTagNameInput = v; })
+          Button(this.isCreatingTag ? '...' : '创建')
+            .height(44).backgroundColor($r('app.color.accent_color')).fontColor('#FFFFFF').borderRadius(12)
+            .enabled(!this.isCreatingTag && this.newTagNameInput.trim().length > 0)
+            .onClick(() => { this.handleCreateTag(); })
+        }.width('100%')
+        if (this.serverTags.length === 0) {
+          Text('暂无服务端标签').fontSize(13).fontColor($r('app.color.text_secondary')).padding({ top: 12, bottom: 12 })
+        } else {
+          Column({ space: 8 }) {
+            ForEach(this.serverTags, (tag: string) => {
+              Row() {
+                Text(`#${tag}`).fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+                  .layoutWeight(1)
+                Text('删除').fontSize(12).fontColor($r('app.color.error_color'))
+                  .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                  .backgroundColor($r('app.color.dashboard_surface_danger')).borderRadius(999)
+                  .onClick(() => { this.handleDeleteTag(tag); })
+              }.width('100%').padding(12).backgroundColor($r('app.color.download_sheet_surface')).borderRadius(12)
+            }, (tag: string) => tag)
+          }.width('100%')
+        }
+      }
+      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 40 })
+      .backgroundColor($r('app.color.card_background'))
+      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
+    }
+    .width('100%').height('100%')
+  }
+
+  @Builder
+  setTagSheet() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column().width('100%').height('100%').backgroundColor($r('app.color.download_overlay'))
+        .onClick(() => { if (!this.isSettingTag) { this.showSetTagSheet = false; } })
+      Column({ space: 12 }) {
+        Row() {
+          Text(`为 ${this.getSelectedCount()} 个任务设置标签`).fontSize(17).fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary'))
+          Blank()
+          Text('管理').fontSize(13).fontColor($r('app.color.accent_color')).onClick(() => {
+            this.showSetTagSheet = false;
+            this.showTagMgmtSheet = true;
+          })
+        }.width('100%')
+        if (this.serverTags.length === 0) {
+          Text('暂无可用标签，请点击右上角「管理」先创建标签').fontSize(13).fontColor($r('app.color.text_secondary'))
+            .padding({ top: 12, bottom: 12 })
+        } else {
+          Column({ space: 8 }) {
+            ForEach(this.serverTags, (tag: string) => {
+              Row({ space: 8 }) {
+                Text(`#${tag}`).fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+                  .layoutWeight(1)
+                Text('添加').fontSize(12).fontColor($r('app.color.accent_color'))
+                  .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                  .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
+                  .onClick(() => { this.handleBatchAddTag(tag); })
+                Text('移除').fontSize(12).fontColor($r('app.color.error_color'))
+                  .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                  .backgroundColor($r('app.color.dashboard_surface_danger')).borderRadius(999)
+                  .onClick(() => { this.handleBatchRemoveTag(tag); })
+              }.width('100%').padding(12).backgroundColor($r('app.color.download_sheet_surface')).borderRadius(12)
+            }, (tag: string) => tag)
+          }.width('100%')
+        }
+      }
+      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 40 })
+      .backgroundColor($r('app.color.card_background'))
+      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
+    }
+    .width('100%').height('100%')
   }
 }

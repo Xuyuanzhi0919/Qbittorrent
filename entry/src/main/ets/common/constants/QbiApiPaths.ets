@@ -18,6 +18,8 @@ export class QbiApiPaths {
   static readonly TORRENT_DELETE: string = '/api/v2/torrents/delete';
   static readonly TRANSFER_SET_DL_LIMIT: string = '/api/v2/transfer/setDownloadLimit';
   static readonly TRANSFER_SET_UL_LIMIT: string = '/api/v2/transfer/setUploadLimit';
+  static readonly TRANSFER_SPEED_LIMITS_MODE: string = '/api/v2/transfer/speedLimitsMode';
+  static readonly TRANSFER_TOGGLE_SPEED_LIMITS_MODE: string = '/api/v2/transfer/toggleSpeedLimitsMode';
   static readonly TORRENT_FILE_PRIO: string = '/api/v2/torrents/filePrio';
   static readonly TORRENT_SET_DL_LIMIT: string = '/api/v2/torrents/setDownloadLimit';
   static readonly TORRENT_SET_UL_LIMIT: string = '/api/v2/torrents/setUploadLimit';
@@ -36,4 +38,23 @@ export class QbiApiPaths {
   static readonly TORRENT_CREATE_CATEGORY: string = '/api/v2/torrents/createCategory';
   static readonly TORRENT_REMOVE_CATEGORIES: string = '/api/v2/torrents/removeCategories';
   static readonly TORRENT_SET_CATEGORY: string = '/api/v2/torrents/setCategory';
+  static readonly TORRENT_ADD_TRACKERS: string = '/api/v2/torrents/addTrackers';
+  static readonly TORRENT_EDIT_TRACKER: string = '/api/v2/torrents/editTracker';
+  static readonly TORRENT_REMOVE_TRACKERS: string = '/api/v2/torrents/removeTrackers';
+  static readonly TORRENT_TOGGLE_SEQUENTIAL: string = '/api/v2/torrents/toggleSequentialDownload';
+  static readonly TORRENT_TOGGLE_FIRST_LAST_PRIO: string = '/api/v2/torrents/toggleFirstLastPiecePrio';
+  static readonly TORRENT_SET_FORCE_START: string = '/api/v2/torrents/setForceStart';
+  static readonly TORRENT_SET_SUPER_SEEDING: string = '/api/v2/torrents/setSuperSeeding';
+  static readonly TORRENT_TOP_PRIO: string = '/api/v2/torrents/topPrio';
+  static readonly TORRENT_BOTTOM_PRIO: string = '/api/v2/torrents/bottomPrio';
+  static readonly RSS_ITEMS: string = '/api/v2/rss/items';
+  static readonly RSS_ADD_FEED: string = '/api/v2/rss/addFeed';
+  static readonly RSS_REMOVE_ITEM: string = '/api/v2/rss/removeItem';
+  static readonly RSS_REFRESH_ITEM: string = '/api/v2/rss/refreshItem';
+  static readonly SEARCH_START: string = '/api/v2/search/start';
+  static readonly SEARCH_STOP: string = '/api/v2/search/stop';
+  static readonly SEARCH_STATUS: string = '/api/v2/search/status';
+  static readonly SEARCH_RESULTS: string = '/api/v2/search/results';
+  static readonly SEARCH_DELETE: string = '/api/v2/search/delete';
+  static readonly SEARCH_PLUGINS: string = '/api/v2/search/plugins';
 }

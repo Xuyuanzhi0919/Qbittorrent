@@ -10,6 +10,7 @@ export class SyncMainData {
   tags: string[] = [];
   tags_removed: string[] = [];
   server_state: TransferInfo | null = null;
+  server_state_patch: Record<string, Object> | null = null;
 
   static fromJson(json: Record<string, Object>): SyncMainData {
     const data: SyncMainData = new SyncMainData();
@@ -17,7 +18,7 @@ export class SyncMainData {
     data.full_update = SyncMainData.readBoolean(json['full_update']);
 
     const torrentsRaw: Object | undefined = json['torrents'];
-    if (torrentsRaw !== undefined && typeof torrentsRaw === 'object' && !Array.isArray(torrentsRaw)) {
+    if (torrentsRaw !== undefined && torrentsRaw !== null && typeof torrentsRaw === 'object' && !Array.isArray(torrentsRaw)) {
       data.torrents = torrentsRaw as Record<string, Record<string, Object>>;
     }
 
@@ -27,7 +28,7 @@ export class SyncMainData {
     }
 
     const categoriesRaw: Object | undefined = json['categories'];
-    if (categoriesRaw !== undefined && typeof categoriesRaw === 'object' && !Array.isArray(categoriesRaw)) {
+    if (categoriesRaw !== undefined && categoriesRaw !== null && typeof categoriesRaw === 'object' && !Array.isArray(categoriesRaw)) {
       data.categories = categoriesRaw as Record<string, Object>;
     }
 
@@ -47,8 +48,10 @@ export class SyncMainData {
     }
 
     const serverStateRaw: Object | undefined = json['server_state'];
-    if (serverStateRaw !== undefined && typeof serverStateRaw === 'object' && !Array.isArray(serverStateRaw)) {
-      data.server_state = TransferInfo.fromJson(serverStateRaw as Record<string, Object>);
+    if (serverStateRaw !== undefined && serverStateRaw !== null && typeof serverStateRaw === 'object' && !Array.isArray(serverStateRaw)) {
+      const serverStateRecord: Record<string, Object> = serverStateRaw as Record<string, Object>;
+      data.server_state_patch = serverStateRecord;
+      data.server_state = TransferInfo.fromJson(serverStateRecord);
     }
 
     return data;

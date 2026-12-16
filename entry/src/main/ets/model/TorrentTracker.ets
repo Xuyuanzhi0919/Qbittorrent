@@ -29,14 +29,14 @@ export class TorrentTracker {
 
   static fromJson(json: Record<string, Object>): TorrentTracker {
     const t: TorrentTracker = new TorrentTracker();
-    t.url = json['url'] as string;
-    t.status = json['status'] as number;
-    t.tier = json['tier'] as number;
-    t.num_peers = json['num_peers'] as number;
-    t.num_seeds = json['num_seeds'] as number;
-    t.num_leeches = json['num_leeches'] as number;
-    t.num_downloaded = json['num_downloaded'] as number;
-    t.msg = json['msg'] as string;
+    t.url = typeof json['url'] === 'string' ? json['url'] as string : '';
+    t.status = typeof json['status'] === 'number' && Number.isFinite(json['status'] as number) ? json['status'] as number : 0;
+    t.tier = typeof json['tier'] === 'number' && Number.isFinite(json['tier'] as number) ? json['tier'] as number : 0;
+    t.num_peers = typeof json['num_peers'] === 'number' && Number.isFinite(json['num_peers'] as number) ? json['num_peers'] as number : 0;
+    t.num_seeds = typeof json['num_seeds'] === 'number' && Number.isFinite(json['num_seeds'] as number) ? json['num_seeds'] as number : 0;
+    t.num_leeches = typeof json['num_leeches'] === 'number' && Number.isFinite(json['num_leeches'] as number) ? json['num_leeches'] as number : 0;
+    t.num_downloaded = typeof json['num_downloaded'] === 'number' && Number.isFinite(json['num_downloaded'] as number) ? json['num_downloaded'] as number : 0;
+    t.msg = typeof json['msg'] === 'string' ? json['msg'] as string : '';
     return t;
   }
 }

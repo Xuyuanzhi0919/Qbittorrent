@@ -6,10 +6,12 @@ import { TorrentListPage } from './TorrentListPage';
 import { TorrentDetailPage } from './TorrentDetailPage';
 import { AddTorrentPage } from './AddTorrentPage';
 import { SettingsPage } from './SettingsPage';
+import { RssPage } from './RssPage';
+import { SearchPage } from './SearchPage';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppConstants } from '../common/constants/AppConstants';
-import { hdsMaterial, HdsTabs, HdsTabsController } from '@kit.UIDesignKit';
-import { window, SymbolGlyphModifier } from '@kit.ArkUI';
+import { PreferencesStore } from '../store/PreferencesStore';
+import { window } from '@kit.ArkUI';
 
 // 全局服务实例
 export class AppService {
@@ -57,11 +59,10 @@ struct Index {
   @StorageLink('torrentListRefreshToken') torrentListRefreshToken: number = 0;
   @StorageLink('guestMode') guestMode: boolean = false;
   @StorageLink('isConnected') @Watch('onConnectedChanged') isConnected: boolean = false;
-  @StorageLink('showRootTabBar') @Watch('onTabBarVisibilityChanged') showRootTabBar: boolean = true;
+  @StorageLink('showRootTabBar') showRootTabBar: boolean = true;
+  @StorageLink('incomingUriToken') @Watch('onIncomingUriReceived') incomingUriToken: number = 0;
   @State isLoading: boolean = true;
   @State bottomAvoidHeight: number = 0;
-  private hdsTabsController: HdsTabsController = new HdsTabsController();
-
   aboutToAppear(): void {
     AppStorage.setOrCreate('isConnected', false);
     AppStorage.setOrCreate('currentTabIndex', 0);
@@ -70,6 +71,10 @@ struct Index {
     AppStorage.setOrCreate('guestMode', false);
     AppStorage.setOrCreate('rootTabBarReserveHeight', 0);
     AppStorage.setOrCreate('showRootTabBar', true);
+    AppStorage.setOrCreate('isAppForeground', true);
+    AppStorage.setOrCreate('pollingInterval', AppConstants.DEFAULT_POLLING_INTERVAL);
+    AppStorage.setOrCreate('pendingIncomingUri', '');
+    AppStorage.setOrCreate('incomingUriToken', 0);
     AppService.setNavPathStack(this.navPathStack);
     this.getBottomAvoidArea();
     this.initApp();
@@ -80,23 +85,43 @@ struct Index {
       const mainWindow: window.Window = window.findWindow('MainWindow') ??
         await window.getLastWindow(getContext(this));
       const avoidArea: window.AvoidArea = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR);
-      this.bottomAvoidHeight = avoidArea.bottomRect.height;
+      this.bottomAvoidHeight = px2vp(avoidArea.bottomRect.height);
     } catch (err) {
       hilog.warn(AppConstants.LOG_DOMAIN, AppConstants.LOG_TAG,
         `Failed to get bottom avoid area: ${JSON.stringify(err)}`);
       this.bottomAvoidHeight = 28;
     }
-    AppStorage.setOrCreate('rootTabBarReserveHeight', this.bottomAvoidHeight + 86);
+    AppStorage.setOrCreate('rootTabBarReserveHeight', Math.max(18, this.bottomAvoidHeight) + 60);
   }
 
   private async initApp(): Promise<void> {
+    const savedInterval: number = await PreferencesStore.getInstance().loadPollingInterval();
+    AppStorage.setOrCreate('pollingInterval', savedInterval);
     const connectionManager = AppService.getConnectionManager();
     const hasConfig: boolean = await connectionManager.loadSavedConfig();
     if (hasConfig) {
       const connected: boolean = await connectionManager.autoReconnect();
+      if (connected) {
+        await AppService.getService().bootstrapAfterConnect();
+      }
       this.isConnected = connected;
     }
     this.isLoading = false;
+    this.openAddTorrentIfIncomingUri();
+  }
+
+  private onIncomingUriReceived(): void {
+    this.openAddTorrentIfIncomingUri();
+  }
+
+  private openAddTorrentIfIncomingUri(): void {
+    if (this.isLoading || !this.isConnected) {
+      return;
+    }
+    const raw: Object | undefined = AppStorage.get('pendingIncomingUri');
+    if (typeof raw === 'string' && raw.length > 0) {
+      AppService.pushPage('AddTorrent');
+    }
   }
 
   private onConnectedChanged(): void {
@@ -105,14 +130,23 @@ struct Index {
     }
   }
 
-  private onTabBarVisibilityChanged(): void {
-    if (this.showRootTabBar) {
-      this.hdsTabsController.setTabBarOpacity(1);
-      this.hdsTabsController.setTabBarTranslate({ y: 0 });
-    } else {
-      this.hdsTabsController.setTabBarOpacity(0);
-      this.hdsTabsController.setTabBarTranslate({ y: 200 });
+  @Builder
+  tabItem(index: number, title: string, normal: Resource, active: Resource) {
+    Column({ space: 2 }) {
+      Image(this.currentTabIndex === index ? active : normal).width(20).height(20)
+      Text(title).fontSize(11)
+        .fontWeight(this.currentTabIndex === index ? FontWeight.Bold : FontWeight.Medium)
+        .fontColor(this.currentTabIndex === index ? '#0A59F7' : $r('app.color.text_secondary'))
     }
+    .layoutWeight(1).height(46).justifyContent(FlexAlign.Center).borderRadius(99)
+    .backgroundColor(this.currentTabIndex === index ? $r('app.color.dashboard_surface_info') : Color.Transparent)
+    .accessibilityLevel('yes').accessibilityText(title).accessibilitySelected(this.currentTabIndex === index)
+    .onClick(() => {
+      if (index === 1 && this.currentTabIndex === 1) {
+        this.downloadTabScrollToTopToken++;
+      }
+      this.currentTabIndex = index;
+    })
   }
 
   @Builder
@@ -123,6 +157,10 @@ struct Index {
       TorrentDetailPage({ torrentHash: param as string })
     } else if (name === 'AddTorrent') {
       AddTorrentPage()
+    } else if (name === 'RssFeeds') {
+      RssPage()
+    } else if (name === 'TorrentSearch') {
+      SearchPage()
     }
   }
 
@@ -151,61 +189,32 @@ struct Index {
         .justifyContent(FlexAlign.Center)
         .backgroundColor($r('app.color.page_background'))
       } else if (!this.isConnected && !this.guestMode) {
-        ServerConfigPage()
+        ServerConfigPage({ isEmbeddedRoot: true })
       } else {
-        HdsTabs({
-          barPosition: BarPosition.End,
-          index: this.currentTabIndex,
-          controller: this.hdsTabsController
-        }) {
-          TabContent() {
-            DashboardPage()
+        Stack({ alignContent: Alignment.Bottom }) {
+          Tabs({ index: this.currentTabIndex }) {
+            TabContent() { DashboardPage() }
+            TabContent() { TorrentListPage() }
+            TabContent() { SettingsPage() }
           }
-          .tabBar(new BottomTabBarStyle(
-            {
-              normal: new SymbolGlyphModifier($r('sys.symbol.house')),
-              selected: new SymbolGlyphModifier($r('sys.symbol.house_fill'))
-            },
-            '首页'
-          ))
+          .barHeight(0).scrollable(false).animationDuration(0)
+          .onChange((index: number) => { this.currentTabIndex = index; })
+          .width('100%').height('100%')
 
-          TabContent() {
-            TorrentListPage()
+          if (this.showRootTabBar) {
+            Row() {
+              this.tabItem(0, '首页', $r('app.media.tp_home'), $r('app.media.tp_home_on'))
+              this.tabItem(1, '下载', $r('app.media.tp_download'), $r('app.media.tp_download_on'))
+              this.tabItem(2, '我的', $r('app.media.tp_user'), $r('app.media.tp_user_on'))
+            }
+            .width('calc(100% - 32vp)').height(60).padding({ left: 8, right: 8 })
+            .backgroundColor($r('app.color.tab_bar_background')).borderRadius(30)
+            .border({ width: 1, color: $r('app.color.dashboard_border') })
+            .shadow({ radius: 20, color: '#140F1729', offsetY: 6 })
+            .margin({ bottom: Math.max(18, this.bottomAvoidHeight) })
           }
-          .tabBar(new BottomTabBarStyle(
-            {
-              normal: new SymbolGlyphModifier($r('sys.symbol.arrow_down_circle')),
-              selected: new SymbolGlyphModifier($r('sys.symbol.arrow_down_circle'))
-            },
-            '下载'
-          ))
-
-          TabContent() {
-            SettingsPage()
-          }
-          .tabBar(new BottomTabBarStyle(
-            {
-              normal: new SymbolGlyphModifier($r('sys.symbol.person')),
-              selected: new SymbolGlyphModifier($r('sys.symbol.person_fill'))
-            },
-            '我的'
-          ))
         }
-        .barOverlap(true)
-        .scrollable(false)
-        .animationDuration(0)
-        .barFloatingStyle({
-          barBottomMargin: this.bottomAvoidHeight + 6,
-          systemMaterialEffect: {
-            materialType: hdsMaterial.MaterialType.ADAPTIVE,
-            materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
-          }
-        })
-        .onChange((index: number) => {
-          this.currentTabIndex = index;
-        })
-        .width('100%')
-        .height('100%')
+        .width('100%').height('100%')
       }
     }
     .mode(NavigationMode.Stack)

@@ -1,6 +1,6 @@
 export class FormatUtils {
   static formatFileSize(bytes: number): string {
-    if (bytes < 0) {
+    if (!Number.isFinite(bytes) || bytes < 0) {
       return '0 B';
     }
     if (bytes < 1024) {
@@ -23,11 +23,14 @@ export class FormatUtils {
   }
 
   static formatProgress(progress: number): string {
-    return `${(progress * 100).toFixed(1)}%`;
+    if (!Number.isFinite(progress) || progress < 0) {
+      return '0.0%';
+    }
+    return `${(Math.min(1, progress) * 100).toFixed(1)}%`;
   }
 
   static formatEta(seconds: number): string {
-    if (seconds < 0 || seconds === 8640000) {
+    if (!Number.isFinite(seconds) || seconds < 0 || seconds >= 8640000) {
       return '∞';
     }
     if (seconds < 60) {
@@ -57,13 +60,16 @@ export class FormatUtils {
   }
 
   static formatRatio(ratio: number): string {
-    if (ratio < 0) {
+    if (!Number.isFinite(ratio) || ratio < 0) {
       return '∞';
     }
     return ratio.toFixed(2);
   }
 
   static formatDuration(seconds: number): string {
+    if (!Number.isFinite(seconds) || seconds < 0) {
+      return '0秒';
+    }
     if (seconds < 60) {
       return `${seconds.toFixed(0)}秒`;
     }

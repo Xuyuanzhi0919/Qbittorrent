@@ -9,7 +9,9 @@ import { TorrentPeer } from '../model/TorrentPeer';
 import { TorrentProperties } from '../model/TorrentProperties';
 import { TorrentPeersSync } from '../model/TorrentPeersSync';
 import { SyncMainData } from '../model/SyncMainData';
-import { LogUtil } from '@pura/harmony-utils';
+import { RssFeed } from '../model/RssFeed';
+import { SearchPlugin, SearchResultItem, SearchResultsPage } from '../model/SearchResult';
+import { Logger } from '../common/utils/Logger';
 
 export class QbittorrentApi {
   private client: HttpClient;
@@ -36,11 +38,11 @@ export class QbittorrentApi {
         return ApiResult.ok<string>('登录成功');
       }
       this.client.clearAuth();
-      LogUtil.warn('API key verification failed: ' + verifyResult.error + ', statusCode=' + verifyResult.statusCode);
+      Logger.warn('API key verification failed: ' + verifyResult.error + ', statusCode=' + verifyResult.statusCode);
       if (username.trim().length === 0) {
         return ApiResult.fail<string>('API 密钥校验失败：' + verifyResult.error, verifyResult.statusCode);
       }
-      LogUtil.warn('API key unavailable, fallback to username/password login');
+      Logger.warn('API key unavailable, fallback to username/password login');
     }
 
     return await this.loginWithPassword(username, password);
@@ -59,7 +61,7 @@ export class QbittorrentApi {
         const statusCode: number = verifyResult.statusCode;
         const error: string = verifyResult.error || '未知错误';
         this.client.clearAuth();
-        LogUtil.warn('Login session verification failed: ' + verifyResult.error + ', statusCode=' + verifyResult.statusCode + ', sidLength=' + sidLength);
+        Logger.warn('Login session verification failed: ' + verifyResult.error + ', statusCode=' + verifyResult.statusCode + ', sidLength=' + sidLength);
         if (result.statusCode === 204 && sidLength === 0) {
           return ApiResult.fail<string>(
             '登录接口返回204，但会话校验失败，且客户端未读取到 SID Cookie；旧版 qB 请使用用户名密码登录并检查 WebUI Cookie/Host/反向代理配置。详情：' +
@@ -75,7 +77,7 @@ export class QbittorrentApi {
     this.client.clearAuth();
     if (result.success) {
       // HTTP 200 but response body is not "Ok." — treat as auth failure
-      LogUtil.warn('Login rejected: ' + result.data);
+      Logger.warn('Login rejected: ' + result.data);
       return ApiResult.fail<string>('用户名或密码错误');
     }
     return result;
@@ -114,15 +116,15 @@ export class QbittorrentApi {
     }
     try {
       const raw: string = result.data as string;
-      LogUtil.info('TransferInfo raw: ' + raw.substring(0, 200));
+      Logger.info('TransferInfo raw: ' + raw.substring(0, 200));
       const parsed: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
       const connStatus: Object | undefined = parsed['connection_status'];
-      LogUtil.info('connection_status debug: value=[' + connStatus + '] type=' + typeof connStatus + ' keys=' + Object.keys(parsed).join(','));
+      Logger.info('connection_status debug: value=[' + connStatus + '] type=' + typeof connStatus + ' keys=' + Object.keys(parsed).join(','));
       const info: TransferInfo = TransferInfo.fromJson(parsed);
-      LogUtil.info('TransferInfo parsed: dl_speed=' + info.dl_info_speed + ' up_speed=' + info.up_info_speed + ' dht=' + info.dht_nodes + ' conn=' + info.connection_status);
+      Logger.info('TransferInfo parsed: dl_speed=' + info.dl_info_speed + ' up_speed=' + info.up_info_speed + ' dht=' + info.dht_nodes + ' conn=' + info.connection_status);
       return ApiResult.ok<TransferInfo>(info);
     } catch (err) {
-      LogUtil.error('TransferInfo parse error: ' + JSON.stringify(err) + ', data type: ' + typeof result.data);
+      Logger.error('TransferInfo parse error: ' + JSON.stringify(err) + ', data type: ' + typeof result.data);
       return ApiResult.fail<TransferInfo>('解析传输信息失败');
     }
   }
@@ -158,10 +160,10 @@ export class QbittorrentApi {
         const record: Record<string, Object> = item as Record<string, Object>;
         torrents.push(TorrentInfo.fromJson(record));
       }
-      LogUtil.info('TorrentList parsed: ' + torrents.length + ' torrents');
+      Logger.info('TorrentList parsed: ' + torrents.length + ' torrents');
       return ApiResult.ok<TorrentInfo[]>(torrents);
     } catch (err) {
-      LogUtil.error('TorrentList parse error: ' + JSON.stringify(err));
+      Logger.error('TorrentList parse error: ' + JSON.stringify(err));
       return ApiResult.fail<TorrentInfo[]>('解析种子列表失败');
     }
   }
@@ -241,11 +243,18 @@ export class QbittorrentApi {
       response.rid = parsed['rid'] as number;
       response.full_update = parsed['full_update'] as boolean;
       response.show_flags = parsed['show_flags'] as boolean;
-      const peersMap: Record<string, Object> = parsed['peers'] as Record<string, Object>;
-      const keys: string[] = Object.keys(peersMap);
-      for (const key of keys) {
-        const peerRecord: Record<string, Object> = peersMap[key] as Record<string, Object>;
-        response.peers.push(TorrentPeer.fromJson(peerRecord, key));
+      const peersRaw: Object | undefined = parsed['peers'];
+      if (peersRaw !== undefined && peersRaw !== null && typeof peersRaw === 'object' && !Array.isArray(peersRaw)) {
+        const peersMap: Record<string, Object> = peersRaw as Record<string, Object>;
+        const keys: string[] = Object.keys(peersMap);
+        for (const key of keys) {
+          const peerValue: Object = peersMap[key];
+          if (peerValue !== undefined && peerValue !== null && typeof peerValue === 'object') {
+            const peerRecord: Record<string, Object> = peerValue as Record<string, Object>;
+            response.peerPatches[key] = peerRecord;
+            response.peers.push(TorrentPeer.fromJson(peerRecord, key));
+          }
+        }
       }
       const removed: Object | undefined = parsed['peers_removed'];
       if (Array.isArray(removed)) {
@@ -267,7 +276,7 @@ export class QbittorrentApi {
       const parsed: Record<string, Object> = JSON.parse(result.data as string) as Record<string, Object>;
       return ApiResult.ok<SyncMainData>(SyncMainData.fromJson(parsed));
     } catch (err) {
-      LogUtil.error('MainData parse error: ' + JSON.stringify(err));
+      Logger.error('MainData parse error: ' + JSON.stringify(err));
       return ApiResult.fail<SyncMainData>('解析同步数据失败');
     }
   }
@@ -286,7 +295,11 @@ export class QbittorrentApi {
       params['tags'] = tags;
     }
     if (paused !== undefined) {
-      params['paused'] = paused ? 'true' : 'false';
+      const flag: string = paused ? 'true' : 'false';
+      params['paused'] = flag;
+      if (await this.isModernStateApi()) {
+        params['stopped'] = flag;
+      }
     }
     const result: ApiResult<string> = await this.client.post(QbiApiPaths.TORRENT_ADD, params);
     if (result.success) {
@@ -351,6 +364,19 @@ export class QbittorrentApi {
     const params: Record<string, string> = {};
     params['limit'] = limitBps.toString();
     return await this.client.post(QbiApiPaths.TRANSFER_SET_UL_LIMIT, params);
+  }
+
+  async getSpeedLimitsMode(): Promise<ApiResult<boolean>> {
+    const result: ApiResult<string> = await this.client.get(QbiApiPaths.TRANSFER_SPEED_LIMITS_MODE);
+    if (!result.success) {
+      return ApiResult.fail<boolean>(result.error, result.statusCode);
+    }
+    const raw: string = (result.data as string).trim();
+    return ApiResult.ok<boolean>(raw === '1');
+  }
+
+  async toggleSpeedLimitsMode(): Promise<ApiResult<string>> {
+    return await this.client.post(QbiApiPaths.TRANSFER_TOGGLE_SPEED_LIMITS_MODE, {});
   }
 
   async setFilePriority(hash: string, fileId: number, priority: number): Promise<ApiResult<string>> {
@@ -497,13 +523,187 @@ export class QbittorrentApi {
       params['tags'] = tags;
     }
     if (paused !== undefined) {
-      params['paused'] = paused ? 'true' : 'false';
+      const flag: string = paused ? 'true' : 'false';
+      params['paused'] = flag;
+      if (await this.isModernStateApi()) {
+        params['stopped'] = flag;
+      }
     }
     const result: ApiResult<string> = await this.client.postMultipart(QbiApiPaths.TORRENT_ADD, params, filePath, fileName);
     if (result.success) {
       return ApiResult.ok<string>('添加成功');
     }
     return result;
+  }
+
+  async addTrackers(hash: string, urls: string[]): Promise<ApiResult<string>> {
+    const params: Record<string, string> = {
+      'hash': hash,
+      'urls': urls.join('\n'),
+    };
+    return await this.client.post(QbiApiPaths.TORRENT_ADD_TRACKERS, params);
+  }
+
+  async editTracker(hash: string, origUrl: string, newUrl: string): Promise<ApiResult<string>> {
+    const params: Record<string, string> = {
+      'hash': hash,
+      'origUrl': origUrl,
+      'newUrl': newUrl,
+    };
+    return await this.client.post(QbiApiPaths.TORRENT_EDIT_TRACKER, params);
+  }
+
+  async removeTrackers(hash: string, urls: string[]): Promise<ApiResult<string>> {
+    const params: Record<string, string> = {
+      'hash': hash,
+      'urls': urls.join('|'),
+    };
+    return await this.client.post(QbiApiPaths.TORRENT_REMOVE_TRACKERS, params);
+  }
+
+  async toggleSequentialDownload(hashes: string[]): Promise<ApiResult<string>> {
+    const params: Record<string, string> = { 'hashes': hashes.join('|') };
+    return await this.client.post(QbiApiPaths.TORRENT_TOGGLE_SEQUENTIAL, params);
+  }
+
+  async toggleFirstLastPiecePrio(hashes: string[]): Promise<ApiResult<string>> {
+    const params: Record<string, string> = { 'hashes': hashes.join('|') };
+    return await this.client.post(QbiApiPaths.TORRENT_TOGGLE_FIRST_LAST_PRIO, params);
+  }
+
+  async setForceStart(hashes: string[], value: boolean): Promise<ApiResult<string>> {
+    const params: Record<string, string> = {
+      'hashes': hashes.join('|'),
+      'value': value ? 'true' : 'false',
+    };
+    return await this.client.post(QbiApiPaths.TORRENT_SET_FORCE_START, params);
+  }
+
+  async setSuperSeeding(hashes: string[], value: boolean): Promise<ApiResult<string>> {
+    const params: Record<string, string> = {
+      'hashes': hashes.join('|'),
+      'value': value ? 'true' : 'false',
+    };
+    return await this.client.post(QbiApiPaths.TORRENT_SET_SUPER_SEEDING, params);
+  }
+
+  async topPriority(hashes: string[]): Promise<ApiResult<string>> {
+    const params: Record<string, string> = { 'hashes': hashes.join('|') };
+    return await this.client.post(QbiApiPaths.TORRENT_TOP_PRIO, params);
+  }
+
+  async bottomPriority(hashes: string[]): Promise<ApiResult<string>> {
+    const params: Record<string, string> = { 'hashes': hashes.join('|') };
+    return await this.client.post(QbiApiPaths.TORRENT_BOTTOM_PRIO, params);
+  }
+
+  async getRssFeeds(withData: boolean = true): Promise<ApiResult<RssFeed[]>> {
+    const path: string = QbiApiPaths.RSS_ITEMS + '?withData=' + (withData ? 'true' : 'false');
+    const result: ApiResult<string> = await this.client.get(path);
+    if (!result.success) {
+      return ApiResult.fail<RssFeed[]>(result.error, result.statusCode);
+    }
+    try {
+      const parsed: Record<string, Object> = JSON.parse(result.data as string) as Record<string, Object>;
+      return ApiResult.ok<RssFeed[]>(RssFeed.parseFeeds(parsed));
+    } catch (_err) {
+      return ApiResult.fail<RssFeed[]>('解析 RSS 列表失败');
+    }
+  }
+
+  async addRssFeed(url: string, path: string = ''): Promise<ApiResult<string>> {
+    const params: Record<string, string> = { 'url': url };
+    if (path.trim().length > 0) {
+      params['path'] = path.trim();
+    }
+    return await this.client.post(QbiApiPaths.RSS_ADD_FEED, params);
+  }
+
+  async removeRssItem(path: string): Promise<ApiResult<string>> {
+    const params: Record<string, string> = { 'path': path };
+    return await this.client.post(QbiApiPaths.RSS_REMOVE_ITEM, params);
+  }
+
+  async refreshRssItem(path: string): Promise<ApiResult<string>> {
+    const params: Record<string, string> = { 'itemPath': path };
+    return await this.client.post(QbiApiPaths.RSS_REFRESH_ITEM, params);
+  }
+
+  async getSearchPlugins(): Promise<ApiResult<SearchPlugin[]>> {
+    const result: ApiResult<string> = await this.client.get(QbiApiPaths.SEARCH_PLUGINS);
+    if (!result.success) {
+      return ApiResult.fail<SearchPlugin[]>(result.error, result.statusCode);
+    }
+    try {
+      const parsedArray: Object[] = JSON.parse(result.data as string) as Object[];
+      const plugins: SearchPlugin[] = [];
+      for (const item of parsedArray) {
+        if (item !== null && item !== undefined && typeof item === 'object') {
+          plugins.push(SearchPlugin.fromJson(item as Record<string, Object>));
+        }
+      }
+      return ApiResult.ok<SearchPlugin[]>(plugins);
+    } catch (_err) {
+      return ApiResult.fail<SearchPlugin[]>('解析搜索插件失败');
+    }
+  }
+
+  async startSearch(pattern: string, plugins: string = 'enabled', category: string = 'all'): Promise<ApiResult<number>> {
+    const params: Record<string, string> = {
+      'pattern': pattern,
+      'plugins': plugins,
+      'category': category,
+    };
+    const result: ApiResult<string> = await this.client.post(QbiApiPaths.SEARCH_START, params);
+    if (!result.success) {
+      return ApiResult.fail<number>(result.error, result.statusCode);
+    }
+    try {
+      const parsed: Record<string, Object> = JSON.parse(result.data as string) as Record<string, Object>;
+      const idVal: Object | undefined = parsed['id'];
+      const id: number = typeof idVal === 'number' ? idVal as number : -1;
+      if (id < 0) {
+        return ApiResult.fail<number>('无效的搜索任务 ID');
+      }
+      return ApiResult.ok<number>(id);
+    } catch (_err) {
+      return ApiResult.fail<number>('解析搜索任务失败');
+    }
+  }
+
+  async getSearchResults(searchId: number, limit: number = 60, offset: number = 0): Promise<ApiResult<SearchResultsPage>> {
+    const path: string = QbiApiPaths.SEARCH_RESULTS + '?id=' + searchId + '&limit=' + limit + '&offset=' + offset;
+    const result: ApiResult<string> = await this.client.get(path);
+    if (!result.success) {
+      return ApiResult.fail<SearchResultsPage>(result.error, result.statusCode);
+    }
+    try {
+      const parsed: Record<string, Object> = JSON.parse(result.data as string) as Record<string, Object>;
+      const page: SearchResultsPage = new SearchResultsPage();
+      page.status = typeof parsed['status'] === 'string' ? parsed['status'] as string : '';
+      page.total = typeof parsed['total'] === 'number' ? parsed['total'] as number : 0;
+      const resultsRaw: Object | undefined = parsed['results'];
+      if (Array.isArray(resultsRaw)) {
+        for (const item of resultsRaw as Object[]) {
+          if (item !== null && item !== undefined && typeof item === 'object') {
+            page.results.push(SearchResultItem.fromJson(item as Record<string, Object>));
+          }
+        }
+      }
+      return ApiResult.ok<SearchResultsPage>(page);
+    } catch (_err) {
+      return ApiResult.fail<SearchResultsPage>('解析搜索结果失败');
+    }
+  }
+
+  async stopSearch(searchId: number): Promise<ApiResult<string>> {
+    const params: Record<string, string> = { 'id': searchId.toString() };
+    return await this.client.post(QbiApiPaths.SEARCH_STOP, params);
+  }
+
+  async deleteSearch(searchId: number): Promise<ApiResult<string>> {
+    const params: Record<string, string> = { 'id': searchId.toString() };
+    return await this.client.post(QbiApiPaths.SEARCH_DELETE, params);
   }
 
   private async normalizeTorrentFilter(filter: string): Promise<string> {

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-HarmonyOS (鸿蒙) ArkTS 应用，bundleName `com.movie.qbittorrent`，对外显示名称 **TorrentPilot**。基于 Stage 模型，目标 SDK HarmonyOS 6.0.2(22)，设备类型 phone。
+HarmonyOS (鸿蒙) ArkTS 应用，bundleName `com.movie.qbittorrent`，对外显示名称 **TorrentPilot**。基于 Stage 模型，目标 SDK HarmonyOS 6.1.0(23)，设备类型 phone。
 
 ## Build & Development
 
@@ -50,9 +50,12 @@ mock/            → Demo 模式数据生成器 DemoDataProvider
 - **PreferencesStore 初始化**: 必须在 `EntryAbility.onCreate()` 中调用 `PreferencesStore.getInstance().init(context)`；其他调用者通过 `waitForInit()` 等待（轮询最多 5 秒）
 - **状态管理**: 全局状态 `AppStorage` + `@StorageLink`；页面级状态 `@State`
 - **导航**: 仅 `pages/Index` 注册于 `main_pages.json`；子页面通过 `AppService.pushPage()` 压入 `NavPathStack`，命名路由见下表
-- **Tab 导航**: `HdsTabs`（`@kit.UIDesignKit`）隐藏内置 bar，自定义悬浮胶囊 Tab 栏，`AppStorage('currentTabIndex')` 控制；再次点击当前 Tab（下载列表）触发回顶信号
+- **Tab 导航**: `HdsTabs`（`@kit.UIDesignKit`）搭配 `.barFloatingStyle()` 与 `BottomTabBarStyle`，由 `AppStorage('currentTabIndex')` 控制
 - **API 响应封装**: `ApiResult<T>` 统一包装，含 `success`、`data`、`error`、`statusCode`
-- **认证流程**: `postForLogin` 从响应头提取 SID cookie，后续请求附带 `Cookie: SID=xxx`；403 表示 SID 失效；自动重连要求已保存密码（空密码跳过）
+- **认证与自动重连**: 支持 API Key（`Authorization: Bearer`）和用户名密码（`postForLogin` 提取 SID cookie）；`QbittorrentService` 遇到 `401/403` 自动通过带并发锁的 `ConnectionManager.autoReconnect()` 重连并重试一次
+- **网络并发**: `HttpClient` 每次请求独立创建 `http.createHttp()` 并在 `finally` 中 `destroy()`，附带 `Origin`/`Referer` 请求头
+- **增量同步**: `sync/maindata` 与 `sync/torrentPeers` 均通过 `applyJson()` 增量合并 `server_state`、种子和 Peer 字段
+- **日志**: 统一通过 `common/utils/Logger.ets` 封装 `@kit.PerformanceAnalysisKit` 的 `hilog`，禁止向日志打印密码、API Key 或原始 `Set-Cookie` 头
 - **多 hash 格式**: 批量操作（pause/resume/delete/reannounce/setCategory）的 hashes 参数以 `|` 分隔；`removeCategories` 例外，用 `\n` 分隔
 - **Tracker 过滤**: `getTorrentTrackers` 过滤掉 `tier < 0 && status === 0` 的内部条目
 - **Demo 模式**: `AppStorage('guestMode')` 为 true 时 `DemoDataProvider` 生成模拟数据
@@ -79,9 +82,9 @@ mock/            → Demo 模式数据生成器 DemoDataProvider
 | `showRootTabBar` | boolean | Tab 栏显隐（进入详情页时隐藏，带 220ms 延迟恢复） |
 | `torrentListRefreshToken` | number | 种子列表刷新信号（递增触发 `@Watch`） |
 | `downloadTabScrollToTopToken` | number | 下载 Tab 回顶信号 |
-| `rootTabBarReserveHeight` | number | Tab 栏占位高度（供子页面 padding 使用） |
-| `navBlurLevel` | number | 导航栏模糊等级（≥1 使用 COMPONENT_THICK） |
-| `navLowPowerMode` | boolean | 低功耗模式（减少动画和模糊效果） |
+| `rootTabBarReserveHeight` | number | Tab 栏占位高度（已通过 `px2vp` 换算，供子页面 padding 使用） |
+| `isAppForeground` | boolean | 应用前后台状态（后台时暂停轮询与 `WaveCanvas` 动画） |
+| `pollingInterval` | number | 全局数据刷新间隔（ms），由设置页同步，各轮询页面实时响应 |
 
 ### Pages
 
@@ -97,6 +100,5 @@ mock/            → Demo 模式数据生成器 DemoDataProvider
 
 - Kit 导入：`import { ... } from '@kit.xxx'`（AbilityKit、ArkUI、NetworkKit、PerformanceAnalysisKit、UIDesignKit、ArkData、LocalizationKit、NotificationKit）
 - 日志：`hilog`，domain `0x0000`，tag `QbittorrentApp`
-- Release 构建启用代码混淆（属性名、顶层名、文件名、导出名），规则见 `entry/obfuscation-rules.txt`
+- Release 构建混淆开关当前在 `entry/build-profile.json5` 中为 `enable: false`，规则见 `entry/obfuscation-rules.txt`
 - 深色模式：应用默认 `COLOR_MODE_NOT_SET`，深色资源在 `resources/dark/`
-- 项目的 `arkts-syntax-assistant` skill 可辅助 ArkTS 语法、迁移和优化问题

@@ -20,6 +20,10 @@ export class TorrentInfo {
   amount_left: number = 0;
   dl_limit: number = 0;
   ul_limit: number = 0;
+  seq_dl: boolean = false;
+  f_l_piece_prio: boolean = false;
+  force_start: boolean = false;
+  super_seeding: boolean = false;
 
   isDownloading(): boolean {
     return this.state === 'downloading' || this.state === 'stalledDL' || this.state === 'metaDL' || this.state === 'forcedDL';
@@ -27,7 +31,7 @@ export class TorrentInfo {
 
   isCompleted(): boolean {
     return this.state === 'uploading' || this.state === 'stalledUP' || this.state === 'forcedUP' ||
-      this.state === 'stoppedUP';
+      this.state === 'pausedUP' || this.state === 'stoppedUP';
   }
 
   isPaused(): boolean {
@@ -136,6 +140,18 @@ export class TorrentInfo {
     if (TorrentInfo.hasField(json, 'ul_limit')) {
       this.ul_limit = TorrentInfo.readNumberAllowNegative(json['ul_limit']);
     }
+    if (TorrentInfo.hasField(json, 'seq_dl')) {
+      this.seq_dl = typeof json['seq_dl'] === 'boolean' ? json['seq_dl'] as boolean : false;
+    }
+    if (TorrentInfo.hasField(json, 'f_l_piece_prio')) {
+      this.f_l_piece_prio = typeof json['f_l_piece_prio'] === 'boolean' ? json['f_l_piece_prio'] as boolean : false;
+    }
+    if (TorrentInfo.hasField(json, 'force_start')) {
+      this.force_start = typeof json['force_start'] === 'boolean' ? json['force_start'] as boolean : false;
+    }
+    if (TorrentInfo.hasField(json, 'super_seeding')) {
+      this.super_seeding = typeof json['super_seeding'] === 'boolean' ? json['super_seeding'] as boolean : false;
+    }
   }
 
   static copyFrom(source: TorrentInfo): TorrentInfo {
@@ -161,6 +177,10 @@ export class TorrentInfo {
     t.amount_left = source.amount_left;
     t.dl_limit = source.dl_limit;
     t.ul_limit = source.ul_limit;
+    t.seq_dl = source.seq_dl;
+    t.f_l_piece_prio = source.f_l_piece_prio;
+    t.force_start = source.force_start;
+    t.super_seeding = source.super_seeding;
     return t;
   }
 

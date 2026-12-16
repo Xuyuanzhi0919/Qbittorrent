@@ -1,3 +1,6 @@
+import { PageHeading } from '../components/PageHeading';
+import { ProgressBar } from '../components/ProgressBar';
+import { TorrentBadge } from '../components/TorrentListItem';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { QbittorrentService } from '../service/QbittorrentService';
 import { TorrentInfo } from '../model/TorrentInfo';
@@ -13,12 +16,15 @@ import { AppService } from './Index';
 @Component
 export struct TorrentDetailPage {
   private service: QbittorrentService = AppService.getService();
+  @StorageLink('isAppForeground') @Watch('onPollingConfigChanged') isAppForeground: boolean = true;
+  @StorageLink('pollingInterval') @Watch('onPollingConfigChanged') pollingInterval: number = AppConstants.DEFAULT_POLLING_INTERVAL;
   @Prop torrentHash: string = '';
   @State torrentInfo: TorrentInfo = new TorrentInfo();
   @State files: TorrentFile[] = [];
   @State trackers: TorrentTracker[] = [];
   @State peers: TorrentPeer[] = [];
   @State properties: TorrentProperties = new TorrentProperties();
+  @State showAdvanced: boolean = false;
   @State selectedTab: number = 0;
   @State isLoading: boolean = false;
   @State isPullRefreshing: boolean = false;
@@ -30,6 +36,17 @@ export struct TorrentDetailPage {
   @State speedLimitDlInput: string = '';
   @State speedLimitUlInput: string = '';
   @State isSettingSpeedLimit: boolean = false;
+  @State showRenameSheet: boolean = false;
+  @State renameInput: string = '';
+  @State isRenaming: boolean = false;
+  @State showLocationSheet: boolean = false;
+  @State locationInput: string = '';
+  @State isMovingLocation: boolean = false;
+  @State showAddTrackerSheet: boolean = false;
+  @State newTrackerUrlsInput: string = '';
+  @State isSavingTracker: boolean = false;
+  @State editingTrackerOrigUrl: string = '';
+  @State editingTrackerNewUrl: string = '';
 
   private pathStack: NavPathStack = new NavPathStack();
   private contentScroller: Scroller = new Scroller();
@@ -54,11 +71,22 @@ export struct TorrentDetailPage {
     }
   }
 
+  private onPollingConfigChanged(): void {
+    this.stopAutoRefresh();
+    if (this.isAppForeground) {
+      this.startAutoRefresh();
+    }
+  }
+
   private startAutoRefresh(): void {
+    if (!this.isAppForeground) {
+      return;
+    }
     if (this.refreshInterval === -1) {
+      const interval: number = this.pollingInterval >= 1000 ? this.pollingInterval : AppConstants.DEFAULT_POLLING_INTERVAL;
       this.refreshInterval = setInterval(() => {
         this.loadData();
-      }, AppConstants.DEFAULT_POLLING_INTERVAL);
+      }, interval);
     }
   }
 
@@ -100,7 +128,9 @@ export struct TorrentDetailPage {
         this.properties = properties;
       }
 
-      this.trackers = await this.service.fetchTorrentTrackers(this.torrentHash);
+      if (this.selectedTab === 3 || this.trackers.length === 0) {
+        this.trackers = await this.service.fetchTorrentTrackers(this.torrentHash);
+      }
       if (this.selectedTab === 1) {
         this.files = await this.service.fetchTorrentFiles(this.torrentHash);
       }
@@ -157,10 +187,23 @@ export struct TorrentDetailPage {
 
     const peerMap: Record<string, TorrentPeer> = {};
     for (const peer of this.peers) {
-      peerMap[peer.id] = peer;
+      peerMap[peer.id] = TorrentPeer.copyFrom(peer);
     }
-    for (const peer of peerSync.peers) {
-      peerMap[peer.id] = peer;
+    const patchIds: string[] = Object.keys(peerSync.peerPatches);
+    if (patchIds.length > 0) {
+      for (const peerId of patchIds) {
+        const patch: Record<string, Object> = peerSync.peerPatches[peerId];
+        const existing: TorrentPeer | undefined = peerMap[peerId];
+        if (existing !== undefined) {
+          existing.applyJson(patch, peerId);
+        } else {
+          peerMap[peerId] = TorrentPeer.fromJson(patch, peerId);
+        }
+      }
+    } else {
+      for (const peer of peerSync.peers) {
+        peerMap[peer.id] = peer;
+      }
     }
     const removedPeerMap: Record<string, boolean> = {};
     for (const removedId of peerSync.peers_removed) {
@@ -229,6 +272,142 @@ export struct TorrentDetailPage {
       }
     } finally {
       this.isActionPending = false;
+    }
+  }
+
+  private async handleRecheck(): Promise<void> {
+    if (this.isActionPending) {
+      return;
+    }
+    this.isActionPending = true;
+    try {
+      const success = await this.service.recheckTorrents([this.torrentHash]);
+      this.showActionMessage(success ? '已开始强制校验' : '强制校验失败');
+      if (success) {
+        await this.loadData();
+      }
+    } finally {
+      this.isActionPending = false;
+    }
+  }
+
+  private async handleRename(): Promise<void> {
+    const nextName: string = this.renameInput.trim();
+    if (nextName.length === 0 || this.isRenaming) {
+      return;
+    }
+    this.isRenaming = true;
+    const ok: boolean = await this.service.renameTorrent(this.torrentHash, nextName);
+    this.isRenaming = false;
+    this.showRenameSheet = false;
+    this.showActionMessage(ok ? '重命名成功' : '重命名失败');
+    if (ok) {
+      this.notifyTorrentListRefresh();
+      await this.loadData();
+    }
+  }
+
+  private async handleMoveLocation(): Promise<void> {
+    const nextPath: string = this.locationInput.trim();
+    if (nextPath.length === 0 || this.isMovingLocation) {
+      return;
+    }
+    this.isMovingLocation = true;
+    const ok: boolean = await this.service.setLocation([this.torrentHash], nextPath);
+    this.isMovingLocation = false;
+    this.showLocationSheet = false;
+    this.showActionMessage(ok ? '已提交移动路径请求' : '修改路径失败');
+    if (ok) {
+      await this.loadData();
+    }
+  }
+
+  private async handleToggleSequential(): Promise<void> {
+    const ok: boolean = await this.service.toggleSequentialDownload([this.torrentHash]);
+    this.showActionMessage(ok ? '已切换顺序下载' : '切换失败');
+    if (ok) {
+      await this.loadData();
+    }
+  }
+
+  private async handleToggleFirstLastPrio(): Promise<void> {
+    const ok: boolean = await this.service.toggleFirstLastPiecePrio([this.torrentHash]);
+    this.showActionMessage(ok ? '已切换首尾块优先' : '切换失败');
+    if (ok) {
+      await this.loadData();
+    }
+  }
+
+  private async handleToggleForceStart(): Promise<void> {
+    const next: boolean = !this.torrentInfo.force_start;
+    const ok: boolean = await this.service.setForceStart([this.torrentHash], next);
+    this.showActionMessage(ok ? (next ? '已开启强制开始' : '已关闭强制开始') : '设置失败');
+    if (ok) {
+      await this.loadData();
+    }
+  }
+
+  private async handleToggleSuperSeeding(): Promise<void> {
+    const next: boolean = !this.torrentInfo.super_seeding;
+    const ok: boolean = await this.service.setSuperSeeding([this.torrentHash], next);
+    this.showActionMessage(ok ? (next ? '已开启超级做种' : '已关闭超级做种') : '设置失败');
+    if (ok) {
+      await this.loadData();
+    }
+  }
+
+  private async handleQueuePriority(toTop: boolean): Promise<void> {
+    const ok: boolean = toTop
+      ? await this.service.topPriority([this.torrentHash])
+      : await this.service.bottomPriority([this.torrentHash]);
+    this.showActionMessage(ok ? (toTop ? '已置顶队列' : '已置底队列') : '队列调整失败');
+    if (ok) {
+      this.notifyTorrentListRefresh();
+      await this.loadData();
+    }
+  }
+
+  private async handleAddTrackers(): Promise<void> {
+    const raw: string = this.newTrackerUrlsInput.trim();
+    if (raw.length === 0 || this.isSavingTracker) {
+      return;
+    }
+    const urls: string[] = raw.split('\n').map((u: string) => u.trim()).filter((u: string) => u.length > 0);
+    if (urls.length === 0) {
+      return;
+    }
+    this.isSavingTracker = true;
+    const ok: boolean = await this.service.addTrackers(this.torrentHash, urls);
+    this.isSavingTracker = false;
+    this.showAddTrackerSheet = false;
+    this.newTrackerUrlsInput = '';
+    this.showActionMessage(ok ? `已添加 ${urls.length} 个 Tracker` : '添加 Tracker 失败');
+    if (ok) {
+      this.trackers = await this.service.fetchTorrentTrackers(this.torrentHash);
+    }
+  }
+
+  private async handleEditTracker(): Promise<void> {
+    const nextUrl: string = this.editingTrackerNewUrl.trim();
+    if (nextUrl.length === 0 || this.editingTrackerOrigUrl.length === 0 || this.isSavingTracker) {
+      return;
+    }
+    this.isSavingTracker = true;
+    const ok: boolean = await this.service.editTracker(this.torrentHash, this.editingTrackerOrigUrl, nextUrl);
+    this.isSavingTracker = false;
+    this.editingTrackerOrigUrl = '';
+    this.editingTrackerNewUrl = '';
+    this.showActionMessage(ok ? 'Tracker 已更新' : '更新 Tracker 失败');
+    if (ok) {
+      this.trackers = await this.service.fetchTorrentTrackers(this.torrentHash);
+    }
+  }
+
+  private async handleRemoveTracker(url: string): Promise<void> {
+    const ok: boolean = await this.service.removeTrackers(this.torrentHash, [url]);
+    this.showActionMessage(ok ? '已删除 Tracker' : '删除 Tracker 失败');
+    if (ok) {
+      this.trackers = await this.service.fetchTorrentTrackers(this.torrentHash);
     }
   }
 
@@ -360,71 +539,18 @@ export struct TorrentDetailPage {
     return FormatUtils.formatSpeed(this.torrentInfo.upspeed);
   }
 
-  private getProgressPercentText(): string {
-    const percent: number = Math.max(0, Math.min(100, Math.floor(this.torrentInfo.progress * 100)));
-    return `${percent}%`;
-  }
-
-  private getStatusText(): string {
-    if (this.torrentInfo.isDownloading()) {
-      return '下载中';
-    }
-    if (this.torrentInfo.isPaused()) {
-      return '已暂停';
-    }
-    if (this.torrentInfo.isCompleted()) {
-      return '已完成';
-    }
-    return this.torrentInfo.getStateLabel();
-  }
-
-  private getStatusFillColor(): ResourceStr {
-    if (this.torrentInfo.isDownloading()) {
-      return $r('app.color.dashboard_surface_info');
-    }
-    if (this.torrentInfo.isPaused()) {
-      return $r('app.color.download_pause_bg');
-    }
-    if (this.torrentInfo.isCompleted()) {
-      return $r('app.color.dashboard_surface_success');
-    }
-    if (this.torrentInfo.state === 'error' || this.torrentInfo.state === 'missingFiles') {
-      return $r('app.color.dashboard_surface_danger');
-    }
-    return $r('app.color.dashboard_surface_muted');
-  }
-
-  private getStatusTextColor(): ResourceStr {
-    if (this.torrentInfo.isDownloading()) {
-      return $r('app.color.accent_color');
-    }
-    if (this.torrentInfo.isPaused()) {
-      return $r('app.color.download_pause_fg');
-    }
-    if (this.torrentInfo.isCompleted()) {
-      return $r('app.color.success_color');
-    }
-    if (this.torrentInfo.state === 'error' || this.torrentInfo.state === 'missingFiles') {
-      return $r('app.color.error_color');
-    }
-    return $r('app.color.text_secondary');
-  }
-
   private getPeerMetricText(): string {
-    if (this.peers.length > 0) {
-      return `${this.peers.length} peers`;
+    if (this.properties.peers_total > 0) {
+      return `${this.properties.peers} / ${this.properties.peers_total}`;
     }
-    if (this.properties.peers > 0 || this.properties.peers_total > 0) {
-      return `${this.properties.peers}/${this.properties.peers_total} peers`;
-    }
-    return `${this.torrentInfo.num_leechs} peers`;
+    return (this.peers.length || this.properties.peers || this.torrentInfo.num_leechs).toString();
   }
 
   private getSeedMetricText(): string {
-    if (this.properties.seeds > 0 || this.properties.seeds_total > 0) {
-      return `${this.properties.seeds}/${this.properties.seeds_total} seeds`;
+    if (this.properties.seeds_total > 0) {
+      return `${this.properties.seeds} / ${this.properties.seeds_total}`;
     }
-    return `${this.torrentInfo.num_seeds} seeds`;
+    return (this.properties.seeds || this.torrentInfo.num_seeds).toString();
   }
 
   private getRatioText(): string {
@@ -529,21 +655,7 @@ export struct TorrentDetailPage {
   build() {
     NavDestination() {
       Stack({ alignContent: Alignment.Bottom }) {
-        Column() {
-          Row()
-            .width('100%')
-            .height(420)
-            .linearGradient({
-              angle: 180,
-              colors: [[$r('app.color.page_gradient_top'), 0], [$r('app.color.page_gradient_mid'), 0.5], [$r('app.color.page_background'), 1]]
-            })
-          Blank()
-        }
-        .width('100%')
-        .height('100%')
-        .backgroundColor($r('app.color.page_background'))
-
-        Column({ space: 8 }) {
+        Column({ space: 12 }) {
           if (this.actionMessage.length > 0) {
             this.actionBanner()
           }
@@ -568,7 +680,7 @@ export struct TorrentDetailPage {
               }
               .width('100%')
             }
-            .scrollBar(BarState.Off)
+            .align(Alignment.Top).scrollBar(BarState.Off)
             .edgeEffect(EdgeEffect.Spring)
             .width('100%')
           }
@@ -580,9 +692,11 @@ export struct TorrentDetailPage {
         }
         .width('100%')
         .height('100%')
-        .padding({ left: 20, right: 20, top: 44, bottom: 0 })
-        .backgroundColor(Color.Transparent)
-        .blur(this.pendingDeleteMode.length > 0 || this.pendingFilePriorityIndex >= 0 || this.showSpeedLimitSheet ? 16 : 0)
+        .padding({ left: 16, right: 16, top: 58, bottom: 0 })
+        .backgroundColor($r('app.color.page_background'))
+        .blur(this.pendingDeleteMode.length > 0 || this.pendingFilePriorityIndex >= 0 ||
+          this.showSpeedLimitSheet || this.showRenameSheet || this.showLocationSheet ||
+          this.showAddTrackerSheet || this.editingTrackerOrigUrl.length > 0 ? 16 : 0)
         .animation({ duration: 220, curve: Curve.EaseOut })
 
         this.bottomActionBar()
@@ -595,6 +709,18 @@ export struct TorrentDetailPage {
         }
         if (this.showSpeedLimitSheet) {
           this.speedLimitSheet()
+        }
+        if (this.showRenameSheet) {
+          this.renameSheet()
+        }
+        if (this.showLocationSheet) {
+          this.locationSheet()
+        }
+        if (this.showAddTrackerSheet) {
+          this.addTrackerSheet()
+        }
+        if (this.editingTrackerOrigUrl.length > 0) {
+          this.editTrackerSheet()
         }
       }
       .width('100%')
@@ -627,11 +753,11 @@ export struct TorrentDetailPage {
     }
     .width('100%')
     .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-    .backgroundColor($r('app.color.glass_bg_card'))
+    .backgroundColor($r('app.color.card_background'))
     .backdropBlur(20)
     .border({
       width: 1,
-      color: $r('app.color.glass_border')
+      color: $r('app.color.dashboard_border')
     })
     .borderRadius(16)
     .alignItems(VerticalAlign.Center)
@@ -640,388 +766,217 @@ export struct TorrentDetailPage {
   @Builder
   headerSection() {
     Row() {
-      Row({ space: 10 }) {
-        Row() {
-          SymbolGlyph($r('sys.symbol.chevron_left'))
-            .fontSize(17)
-            .fontColor([$r('app.color.text_primary')])
-        }
-        .width(32)
-        .height(32)
-        .justifyContent(FlexAlign.Center)
-        .alignItems(VerticalAlign.Center)
-        .backgroundColor($r('app.color.glass_bg_card'))
-        .backdropBlur(20)
-        .border({
-          width: 1,
-          color: $r('app.color.glass_border')
-        })
-        .borderRadius(16)
-        .onClick(() => {
-          this.pathStack.pop();
-        })
-
-        Text('任务详情')
-          .fontSize(17)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'))
-      }
-
+      PageHeading({ title: '任务详情', onBack: () => { this.pathStack.pop(); } })
       Blank()
-
       Row({ space: 5 }) {
-        SymbolGlyph($r('sys.symbol.arrow_2_circlepath'))
-          .fontSize(13)
-          .fontColor([$r('app.color.accent_color')])
-        Text('汇报')
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.accent_color'))
+        Image($r('app.media.tp_announce')).width(13).height(13)
+        Text('汇报').fontSize(12).fontColor($r('app.color.accent_color'))
       }
-      .padding({ left: 10, right: 10 })
-      .height(32)
-      .justifyContent(FlexAlign.Center)
-      .alignItems(VerticalAlign.Center)
-      .backgroundColor($r('app.color.glass_bg_card'))
-      .backdropBlur(20)
-      .border({
-        width: 1,
-        color: $r('app.color.glass_border')
-      })
-      .borderRadius(16)
-      .opacity(this.isActionPending ? 0.55 : 1)
-      .onClick(() => {
-        this.handleReannounce();
-      })
+      .height(28).padding({ left: 12, right: 12 }).borderRadius(99)
+      .backgroundColor($r('app.color.dashboard_surface_info')).onClick(() => { this.handleReannounce(); })
     }
     .width('100%')
-    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  metric(title: string, value: string, speed: boolean) {
+    Column({ space: 4 }) {
+      Text(title).fontSize(11).fontColor($r('app.color.text_hint'))
+      Text(value).minFontSize(10).maxFontSize(speed ? 16 : 14).fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .layoutWeight(1).height(speed ? 56 : 53).padding({ left: 10, right: 8 }).alignItems(HorizontalAlign.Start)
+    .justifyContent(FlexAlign.Center).backgroundColor($r('app.color.dashboard_surface_muted')).borderRadius(14)
   }
 
   @Builder
   heroSection() {
-    Column({ space: 10 }) {
-      Row() {
-        Text(this.torrentInfo.name.length > 0 ? this.torrentInfo.name : '任务信息加载中')
-          .fontSize(17)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-
-        Row() {
-          Text(this.getStatusText())
-            .fontSize(11)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.getStatusTextColor())
-        }
-        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-        .backgroundColor(this.getStatusFillColor())
-        .borderRadius(999)
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-
-      Text(this.getTaskMetaText())
-        .fontSize(12)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.text_secondary'))
-        .width('100%')
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-      Stack({ alignContent: Alignment.Start }) {
-        Row()
-          .width('100%')
-          .height(10)
-          .backgroundColor($r('app.color.dashboard_progress_track'))
-          .borderRadius(999)
-        Row()
-          .width(this.getProgressPercentText())
-          .height(10)
-          .linearGradient({
-            angle: 90,
-            colors: [
-              ['#2D7DFF', 0],
-              ['#6AAFFF', 1]
-            ]
-          })
-          .borderRadius(999)
-      }
-      .width('100%')
-
+    Column({ space: 12 }) {
       Row({ space: 8 }) {
-        Column({ space: 4 }) {
-          Text('下载速度')
-            .fontSize(10)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.tab_inactive_fg'))
-          Text(this.getDownloadSpeedText())
-            .fontSize(16)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.text_primary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        .layoutWeight(1)
-        .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-        .backgroundColor($r('app.color.dashboard_surface_soft'))
-        .borderRadius(18)
-        .alignItems(HorizontalAlign.Start)
-
-        Column({ space: 4 }) {
-          Text('上传速度')
-            .fontSize(10)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.tab_inactive_fg'))
-          Text(this.getUploadSpeedText())
-            .fontSize(16)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.text_primary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        .layoutWeight(1)
-        .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-        .backgroundColor($r('app.color.dashboard_surface_soft'))
-        .borderRadius(18)
-        .alignItems(HorizontalAlign.Start)
+        Text(this.torrentInfo.name || '任务信息加载中').fontSize(16).fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        TorrentBadge({ torrent: this.torrentInfo })
       }
-      .width('100%')
+      Text(this.getTaskMetaText()).fontSize(12).fontColor($r('app.color.text_secondary'))
+      ProgressBar({ progress: this.torrentInfo.progress, barHeight: 8, paused: this.torrentInfo.isPaused() })
+      Row({ space: 10 }) {
+        this.metric('下载速度', this.getDownloadSpeedText(), true)
+        this.metric('上传速度', this.getUploadSpeedText(), true)
+      }
     }
-    .width('100%')
-    .padding(14)
-    .backgroundColor($r('app.color.glass_bg_card'))
-    .backdropBlur(24)
-    .border({
-      width: 1,
-      color: $r('app.color.glass_border')
-    })
-    .borderRadius(28)
-    .shadow({
-      radius: 20,
-      color: '#0F172A14',
-      offsetX: 0,
-      offsetY: 8
-    })
+    .width('100%').alignItems(HorizontalAlign.Start).padding(16)
+    .backgroundColor($r('app.color.card_background')).borderRadius(20)
+    .border({ width: 1, color: $r('app.color.dashboard_border') })
   }
 
   @Builder
   segmentSection() {
     Row({ space: 8 }) {
       ForEach([0, 1, 2, 3], (index: number) => {
-        Row({ space: 4 }) {
-          if (index === 0) {
-            SymbolGlyph($r('sys.symbol.info_circle'))
-              .fontSize(13)
-              .fontColor([this.selectedTab === index ? $r('app.color.tab_active_fg') : $r('app.color.tab_inactive_fg')])
-          } else if (index === 1) {
-            SymbolGlyph($r('sys.symbol.folder'))
-              .fontSize(13)
-              .fontColor([this.selectedTab === index ? $r('app.color.tab_active_fg') : $r('app.color.tab_inactive_fg')])
-          } else if (index === 2) {
-            SymbolGlyph($r('sys.symbol.person_2'))
-              .fontSize(13)
-              .fontColor([this.selectedTab === index ? $r('app.color.tab_active_fg') : $r('app.color.tab_inactive_fg')])
-          } else {
-            SymbolGlyph($r('sys.symbol.link'))
-              .fontSize(13)
-              .fontColor([this.selectedTab === index ? $r('app.color.tab_active_fg') : $r('app.color.tab_inactive_fg')])
-          }
-          Text(this.getTabTitle(index))
-            .fontSize(11)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.selectedTab === index ? $r('app.color.tab_active_fg') : $r('app.color.tab_inactive_fg'))
-        }
-        .layoutWeight(1)
-        .padding({ left: 0, right: 0, top: 8, bottom: 8 })
-        .justifyContent(FlexAlign.Center)
-        .alignItems(VerticalAlign.Center)
-        .backgroundColor(this.selectedTab === index ? $r('app.color.tab_active_bg') : $r('app.color.glass_bg_card'))
-        .backdropBlur(this.selectedTab === index ? 0 : 20)
-        .border(this.selectedTab === index ? { width: 0 } : {
-          width: 1,
-          color: $r('app.color.glass_border')
-        })
-        .borderRadius(999)
-        .onClick(() => {
-          this.onTabChange(index);
-        })
+        Text(this.getTabTitle(index)).fontSize(12)
+          .fontColor(this.selectedTab === index ? Color.White : $r('app.color.text_secondary'))
+          .fontWeight(this.selectedTab === index ? FontWeight.Bold : FontWeight.Medium)
+          .layoutWeight(1).textAlign(TextAlign.Center).height(32).borderRadius(99)
+          .backgroundColor(this.selectedTab === index ? $r('app.color.accent_color') : $r('app.color.card_background'))
+          .border({ width: this.selectedTab === index ? 0 : 1, color: $r('app.color.dashboard_border') })
+          .onClick(() => { this.onTabChange(index); })
       })
+    }
+  }
+
+  @Builder
+  overviewSection() {
+    Column({ space: 12 }) {
+      Column({ space: 10 }) {
+        Text('传输概览').fontSize(14).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+        Row({ space: 8 }) {
+          this.metric('可用节点', this.getPeerMetricText(), false)
+          this.metric('做种节点', this.getSeedMetricText(), false)
+          this.metric('分享率', this.getRatioText(), false)
+        }
+      }
+      .width('100%').alignItems(HorizontalAlign.Start).padding(16)
+      .backgroundColor($r('app.color.card_background')).borderRadius(20)
+      .border({ width: 1, color: $r('app.color.dashboard_border') })
+
+      Column({ space: 8 }) {
+        Text('存储与来源').fontSize(14).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+        Text(`保存路径  ${this.getTorrentSavePath() || '--'}`).fontSize(12).fontColor($r('app.color.text_secondary'))
+        Text(`文件大小  ${FormatUtils.formatFileSize(this.getTorrentSize())} · 添加于 ${FormatUtils.formatTimestamp(this.getTorrentAddedOn())}`)
+          .fontSize(12).fontColor($r('app.color.text_secondary'))
+        Text(this.getTrackerSummaryText()).fontSize(12).fontColor($r('app.color.text_secondary'))
+      }
+      .width('100%').alignItems(HorizontalAlign.Start).padding(16)
+      .backgroundColor($r('app.color.card_background')).borderRadius(20)
+      .border({ width: 1, color: $r('app.color.dashboard_border') })
+
+      Row() {
+        Column({ space: 3 }) {
+          Text('单任务限速').fontSize(14).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+          Text(this.getSpeedLimitSummaryText()).fontSize(11).fontColor($r('app.color.text_secondary'))
+        }
+        .layoutWeight(1).alignItems(HorizontalAlign.Start)
+        Text('修改').fontSize(12).fontColor($r('app.color.accent_color'))
+          .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(99)
+          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+      }
+      .height(57).padding({ left: 16, right: 16 }).backgroundColor($r('app.color.card_background')).borderRadius(20)
+      .border({ width: 1, color: $r('app.color.dashboard_border') })
+      .onClick(() => { this.openSpeedLimitSheet(); })
+
+      Text(this.showAdvanced ? '收起更多操作' : '更多操作 · 校验、重命名与队列')
+        .fontSize(12).fontColor($r('app.color.text_secondary')).height(32)
+        .onClick(() => { this.showAdvanced = !this.showAdvanced; })
+      if (this.showAdvanced) {
+        this.advancedActions()
+      }
     }
     .width('100%')
   }
 
   @Builder
-  overviewSection() {
+  advancedActions() {
     Column({ space: 10 }) {
-      Column({ space: 10 }) {
+      Text('校验任务').fontSize(12).fontColor($r('app.color.accent_color'))
+        .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(99)
+        .padding({ left: 12, right: 12, top: 6, bottom: 6 }).onClick(() => { this.handleRecheck(); })
+      Row({ space: 8 }) {
         Row({ space: 6 }) {
-          SymbolGlyph($r('sys.symbol.arrow_2_circlepath'))
-            .fontSize(14)
+          SymbolGlyph($r('sys.symbol.doc'))
+            .fontSize(13)
             .fontColor([$r('app.color.accent_color')])
-          Text('传输概览')
-            .fontSize(14)
-            .fontWeight(FontWeight.Bold)
+          Text('重命名')
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.text_primary'))
         }
-        .width('100%')
+        .layoutWeight(1)
+        .height(44)
+        .justifyContent(FlexAlign.Center)
         .alignItems(VerticalAlign.Center)
+        .backgroundColor($r('app.color.card_background'))
+        .backdropBlur(20)
+        .border({ width: 1, color: $r('app.color.dashboard_border') })
+        .borderRadius(18)
+        .onClick(() => {
+          this.renameInput = this.torrentInfo.name;
+          this.showRenameSheet = true;
+        })
+
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.folder'))
+            .fontSize(13)
+            .fontColor([$r('app.color.accent_color')])
+          Text('修改路径')
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary'))
+        }
+        .layoutWeight(1)
+        .height(44)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center)
+        .backgroundColor($r('app.color.card_background'))
+        .backdropBlur(20)
+        .border({ width: 1, color: $r('app.color.dashboard_border') })
+        .borderRadius(18)
+        .onClick(() => {
+          this.locationInput = this.getTorrentSavePath();
+          this.showLocationSheet = true;
+        })
+      }
+      .width('100%')
+
+      // Sequential / Queue Strategy Card
+      Column({ space: 10 }) {
+        Text('下载策略与队列')
+          .fontSize(13)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary'))
+          .width('100%')
 
         Row({ space: 8 }) {
-          Column({ space: 4 }) {
-            Text('可用节点')
-              .fontSize(10)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.tab_inactive_fg'))
-            Text(this.getPeerMetricText())
-              .fontSize(15)
-              .fontWeight(FontWeight.Bold)
-              .fontColor($r('app.color.text_primary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .layoutWeight(1)
-          .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-          .backgroundColor($r('app.color.dashboard_surface_soft'))
-          .borderRadius(18)
-          .alignItems(HorizontalAlign.Start)
+          this.strategyTogglePill('顺序下载', this.torrentInfo.seq_dl, () => { this.handleToggleSequential(); })
+          this.strategyTogglePill('首尾优先', this.torrentInfo.f_l_piece_prio, () => { this.handleToggleFirstLastPrio(); })
+        }.width('100%')
 
-          Column({ space: 4 }) {
-            Text('做种节点')
-              .fontSize(10)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.tab_inactive_fg'))
-            Text(this.getSeedMetricText())
-              .fontSize(15)
-              .fontWeight(FontWeight.Bold)
-              .fontColor($r('app.color.text_primary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .layoutWeight(1)
-          .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-          .backgroundColor($r('app.color.dashboard_surface_soft'))
-          .borderRadius(18)
-          .alignItems(HorizontalAlign.Start)
+        Row({ space: 8 }) {
+          this.strategyTogglePill('强制开始', this.torrentInfo.force_start, () => { this.handleToggleForceStart(); })
+          this.strategyTogglePill('超级做种', this.torrentInfo.super_seeding, () => { this.handleToggleSuperSeeding(); })
+        }.width('100%')
 
-          Column({ space: 4 }) {
-            Text('分享率')
-              .fontSize(10)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.tab_inactive_fg'))
-            Text(this.getRatioText())
-              .fontSize(15)
-              .fontWeight(FontWeight.Bold)
-              .fontColor($r('app.color.text_primary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .layoutWeight(1)
-          .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-          .backgroundColor($r('app.color.dashboard_surface_soft'))
-          .borderRadius(18)
-          .alignItems(HorizontalAlign.Start)
-        }
-        .width('100%')
+        Row({ space: 8 }) {
+          this.strategyTogglePill('置顶队列', false, () => { this.handleQueuePriority(true); })
+          this.strategyTogglePill('置底队列', false, () => { this.handleQueuePriority(false); })
+        }.width('100%')
       }
       .width('100%')
       .padding(14)
-      .backgroundColor($r('app.color.glass_bg_card'))
+      .backgroundColor($r('app.color.card_background'))
       .backdropBlur(20)
-      .border({
-        width: 1,
-        color: $r('app.color.glass_border')
-      })
-      .borderRadius(24)
-
-      Column({ space: 8 }) {
-        Row({ space: 6 }) {
-          SymbolGlyph($r('sys.symbol.externaldrive'))
-            .fontSize(14)
-            .fontColor([$r('app.color.accent_color')])
-          Text('存储与来源')
-            .fontSize(14)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.text_primary'))
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-
-        Text(`保存路径  ${this.getTorrentSavePath().length > 0 ? this.getTorrentSavePath() : '--'}`)
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_secondary'))
-          .width('100%')
-        Text(`文件大小  ${FormatUtils.formatFileSize(this.getTorrentSize())} · 添加于 ${FormatUtils.formatTimestamp(this.getTorrentAddedOn())}`)
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_secondary'))
-          .width('100%')
-        Text(this.getTrackerSummaryText())
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_secondary'))
-          .width('100%')
-      }
-      .width('100%')
-      .padding(14)
-      .backgroundColor($r('app.color.glass_bg_card'))
-      .backdropBlur(20)
-      .border({
-        width: 1,
-        color: $r('app.color.glass_border')
-      })
-      .borderRadius(24)
-
-      Row() {
-        Column({ space: 2 }) {
-          Row({ space: 6 }) {
-            SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
-              .fontSize(13)
-              .fontColor([$r('app.color.accent_color')])
-            Text('限速设置')
-              .fontSize(13)
-              .fontWeight(FontWeight.Bold)
-              .fontColor($r('app.color.text_primary'))
-          }
-          .alignItems(VerticalAlign.Center)
-          Text(this.getSpeedLimitSummaryText())
-            .fontSize(11)
-            .fontColor($r('app.color.text_secondary'))
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-
-        Row({ space: 4 }) {
-          SymbolGlyph($r('sys.symbol.arrow_up_right'))
-            .fontSize(12)
-            .fontColor([$r('app.color.accent_color')])
-          Text('修改')
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.accent_color'))
-        }
-          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-          .backgroundColor($r('app.color.dashboard_surface_info'))
-          .borderRadius(999)
-      }
-      .width('100%')
-      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-      .backgroundColor($r('app.color.glass_bg_card'))
-      .backdropBlur(20)
-      .border({
-        width: 1,
-        color: $r('app.color.glass_border')
-      })
+      .border({ width: 1, color: $r('app.color.dashboard_border') })
       .borderRadius(20)
-      .alignItems(VerticalAlign.Center)
-      .onClick(() => {
-        this.openSpeedLimitSheet();
-      })
     }
     .width('100%')
+  }
+
+  @Builder
+  strategyTogglePill(label: string, active: boolean, action: () => void) {
+    Row() {
+      Text(active ? `${label} · 开` : label)
+        .fontSize(12)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(active ? $r('app.color.accent_color') : $r('app.color.text_primary'))
+    }
+    .layoutWeight(1)
+    .height(38)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+    .backgroundColor(active ? $r('app.color.dashboard_surface_info') : $r('app.color.dashboard_surface_soft'))
+    .border({ width: 1, color: active ? $r('app.color.download_selected_border') : $r('app.color.dashboard_border') })
+    .borderRadius(12)
+    .onClick(action)
   }
 
   @Builder
@@ -1093,7 +1048,7 @@ export struct TorrentDetailPage {
           .backgroundColor($r('app.color.glass_bg_elevated'))
           .border({
             width: 1,
-            color: $r('app.color.glass_border')
+            color: $r('app.color.dashboard_border')
           })
           .borderRadius(20)
         }, (file: TorrentFile, index?: number) => this.getFileRenderKey(file, index ?? 0))
@@ -1152,7 +1107,7 @@ export struct TorrentDetailPage {
           .backgroundColor($r('app.color.glass_bg_elevated'))
           .border({
             width: 1,
-            color: $r('app.color.glass_border')
+            color: $r('app.color.dashboard_border')
           })
           .borderRadius(20)
         }, (peer: TorrentPeer, index?: number) => this.getPeerRenderKey(peer, index ?? 0))
@@ -1164,6 +1119,27 @@ export struct TorrentDetailPage {
   @Builder
   trackersSection() {
     Column({ space: 8 }) {
+      Row() {
+        Text(`Tracker (${this.trackers.length})`)
+          .fontSize(13)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary'))
+        Blank()
+        Text('+ 添加 Tracker')
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.accent_color'))
+          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+          .backgroundColor($r('app.color.dashboard_surface_info'))
+          .borderRadius(999)
+          .onClick(() => {
+            this.newTrackerUrlsInput = '';
+            this.showAddTrackerSheet = true;
+          })
+      }
+      .width('100%')
+      .padding({ left: 4, right: 4, bottom: 2 })
+
       if (this.trackers.length === 0) {
         this.emptyStateCard('暂无 Tracker 信息')
       } else {
@@ -1198,6 +1174,20 @@ export struct TorrentDetailPage {
               Text(`下载 ${tracker.num_leeches}`)
                 .fontSize(11)
                 .fontColor($r('app.color.text_secondary'))
+              Blank()
+              Text('编辑')
+                .fontSize(11)
+                .fontColor($r('app.color.accent_color'))
+                .onClick(() => {
+                  this.editingTrackerOrigUrl = tracker.url;
+                  this.editingTrackerNewUrl = tracker.url;
+                })
+              Text('删除')
+                .fontSize(11)
+                .fontColor($r('app.color.error_color'))
+                .onClick(() => {
+                  this.handleRemoveTracker(tracker.url);
+                })
             }
             .width('100%')
 
@@ -1215,7 +1205,7 @@ export struct TorrentDetailPage {
           .backgroundColor($r('app.color.glass_bg_elevated'))
           .border({
             width: 1,
-            color: $r('app.color.glass_border')
+            color: $r('app.color.dashboard_border')
           })
           .borderRadius(20)
         }, (tracker: TorrentTracker, index?: number) => this.getTrackerRenderKey(tracker, index ?? 0))
@@ -1240,7 +1230,7 @@ export struct TorrentDetailPage {
     .backgroundColor($r('app.color.glass_bg_elevated'))
     .border({
       width: 1,
-      color: $r('app.color.glass_border')
+      color: $r('app.color.dashboard_border')
     })
     .borderRadius(20)
     .alignItems(HorizontalAlign.Start)
@@ -1515,66 +1505,121 @@ export struct TorrentDetailPage {
   }
 
   @Builder
-  bottomActionBar() {
-    Row() {
-      Row({ space: 8 }) {
-        Row({ space: 8 }) {
-          SymbolGlyph(this.torrentInfo.isPaused() ? $r('sys.symbol.play_fill') : $r('sys.symbol.pause'))
-            .fontSize(15)
-            .fontColor([$r('app.color.dashboard_primary_action_fg')])
-          Text(this.getPrimaryActionText())
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.dashboard_primary_action_fg'))
-        }
-        .layoutWeight(1)
-        .height(52)
-        .justifyContent(FlexAlign.Center)
-        .alignItems(VerticalAlign.Center)
-        .backgroundColor($r('app.color.dashboard_primary_action_bg'))
-        .borderRadius(999)
-        .opacity(this.isActionPending ? 0.6 : 1)
-        .onClick(() => {
-          this.handlePrimaryAction();
-        })
-
-        Row({ space: 8 }) {
-          SymbolGlyph($r('sys.symbol.trash'))
-            .fontSize(15)
-            .fontColor([$r('app.color.error_color')])
-          Text('删除任务')
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.error_color'))
-        }
-        .layoutWeight(1)
-        .height(52)
-        .justifyContent(FlexAlign.Center)
-        .alignItems(VerticalAlign.Center)
-        .backgroundColor($r('app.color.dashboard_surface_danger'))
-        .border({
-          width: 1,
-          color: $r('app.color.download_warn_border')
-        })
-        .borderRadius(999)
-        .opacity(this.isActionPending ? 0.6 : 1)
-        .onClick(() => {
-          this.requestDelete();
-        })
+  renameSheet() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Row().width('100%').height('100%').backgroundColor($r('app.color.dashboard_overlay'))
+        .onClick(() => { if (!this.isRenaming) { this.showRenameSheet = false; } })
+      Column({ space: 14 }) {
+        Text('重命名任务').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).width('100%')
+        TextInput({ placeholder: '输入新任务名称', text: this.renameInput })
+          .height(46).fontColor($r('app.color.text_primary'))
+          .backgroundColor($r('app.color.dashboard_surface_soft')).borderRadius(12)
+          .onChange((v: string) => { this.renameInput = v; })
+        Button(this.isRenaming ? '保存中...' : '确认重命名')
+          .width('100%').height(46).fontSize(14).fontColor($r('app.color.dashboard_primary_action_fg'))
+          .backgroundColor($r('app.color.dashboard_primary_action_bg')).borderRadius(14).enabled(!this.isRenaming)
+          .onClick(() => { this.handleRename(); })
       }
-      .width('100%')
-      .padding(6)
-      .backgroundColor($r('app.color.glass_bg_card'))
-      .backdropBlur(24)
-      .border({
-        width: 1,
-        color: $r('app.color.glass_border')
-      })
-      .borderRadius(999)
+      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 40 })
+      .backgroundColor($r('app.color.card_background'))
+      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
     }
-    .width('100%')
-    .padding({ top: 10, right: 21, bottom: 22, left: 21 })
-    .backgroundColor('#00000000')
-    .alignItems(VerticalAlign.Center)
+    .width('100%').height('100%')
+  }
+
+  @Builder
+  locationSheet() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Row().width('100%').height('100%').backgroundColor($r('app.color.dashboard_overlay'))
+        .onClick(() => { if (!this.isMovingLocation) { this.showLocationSheet = false; } })
+      Column({ space: 14 }) {
+        Text('修改保存路径').fontSize(18).fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary')).width('100%')
+        TextInput({ placeholder: '输入服务端新路径', text: this.locationInput })
+          .height(46).fontColor($r('app.color.text_primary'))
+          .backgroundColor($r('app.color.dashboard_surface_soft')).borderRadius(12)
+          .onChange((v: string) => { this.locationInput = v; })
+        Button(this.isMovingLocation ? '移动中...' : '确认修改')
+          .width('100%').height(46).fontSize(14).fontColor($r('app.color.dashboard_primary_action_fg'))
+          .backgroundColor($r('app.color.dashboard_primary_action_bg')).borderRadius(14).enabled(!this.isMovingLocation)
+          .onClick(() => { this.handleMoveLocation(); })
+      }
+      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 40 })
+      .backgroundColor($r('app.color.card_background'))
+      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
+    }
+    .width('100%').height('100%')
+  }
+
+  @Builder
+  addTrackerSheet() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Row().width('100%').height('100%').backgroundColor($r('app.color.dashboard_overlay'))
+        .onClick(() => { if (!this.isSavingTracker) { this.showAddTrackerSheet = false; } })
+      Column({ space: 14 }) {
+        Text('添加 Tracker（每行一个 URL）').fontSize(17).fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary')).width('100%')
+        TextArea({ placeholder: 'http://tracker.example.com:6969/announce', text: this.newTrackerUrlsInput })
+          .height(96).fontColor($r('app.color.text_primary'))
+          .backgroundColor($r('app.color.dashboard_surface_soft')).borderRadius(12)
+          .onChange((v: string) => { this.newTrackerUrlsInput = v; })
+        Button(this.isSavingTracker ? '添加中...' : '确认添加')
+          .width('100%').height(46).fontSize(14).fontColor($r('app.color.dashboard_primary_action_fg'))
+          .backgroundColor($r('app.color.dashboard_primary_action_bg')).borderRadius(14).enabled(!this.isSavingTracker)
+          .onClick(() => { this.handleAddTrackers(); })
+      }
+      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 40 })
+      .backgroundColor($r('app.color.card_background'))
+      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
+    }
+    .width('100%').height('100%')
+  }
+
+  @Builder
+  editTrackerSheet() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Row().width('100%').height('100%').backgroundColor($r('app.color.dashboard_overlay'))
+        .onClick(() => { if (!this.isSavingTracker) { this.editingTrackerOrigUrl = ''; } })
+      Column({ space: 14 }) {
+        Text('编辑 Tracker URL').fontSize(17).fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary')).width('100%')
+        TextInput({ placeholder: '输入新 Tracker 地址', text: this.editingTrackerNewUrl })
+          .height(46).fontColor($r('app.color.text_primary'))
+          .backgroundColor($r('app.color.dashboard_surface_soft')).borderRadius(12)
+          .onChange((v: string) => { this.editingTrackerNewUrl = v; })
+        Button(this.isSavingTracker ? '保存中...' : '确认保存')
+          .width('100%').height(46).fontSize(14).fontColor($r('app.color.dashboard_primary_action_fg'))
+          .backgroundColor($r('app.color.dashboard_primary_action_bg')).borderRadius(14).enabled(!this.isSavingTracker)
+          .onClick(() => { this.handleEditTracker(); })
+      }
+      .width('100%').padding({ left: 20, right: 20, top: 18, bottom: 40 })
+      .backgroundColor($r('app.color.card_background'))
+      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 0, bottomRight: 0 })
+    }
+    .width('100%').height('100%')
+  }
+
+  @Builder
+  bottomActionBar() {
+    Row({ space: 10 }) {
+      Row({ space: 8 }) {
+        if (this.torrentInfo.isPaused()) {
+          SymbolGlyph($r('sys.symbol.play_fill')).fontSize(15).fontColor([Color.White])
+        } else {
+          Image($r('app.media.tp_pause')).width(15).height(15)
+        }
+        Text(this.getPrimaryActionText()).fontSize(14).fontWeight(FontWeight.Bold).fontColor(Color.White)
+      }
+      .layoutWeight(1).height(50).justifyContent(FlexAlign.Center).borderRadius(99)
+      .backgroundColor($r('app.color.accent_color')).onClick(() => { this.handlePrimaryAction(); })
+      Row({ space: 8 }) {
+        Image($r('app.media.tp_trash')).width(15).height(15)
+        Text('删除任务').fontSize(14).fontWeight(FontWeight.Bold).fontColor($r('app.color.error_color'))
+      }
+      .layoutWeight(1).height(50).justifyContent(FlexAlign.Center).borderRadius(99)
+      .backgroundColor($r('app.color.error_bg')).onClick(() => { this.requestDelete(); })
+    }
+    .width('100%').padding({ left: 16, right: 16, top: 10, bottom: 22 })
+    .backgroundColor($r('app.color.page_background'))
   }
 }

@@ -9,91 +9,15 @@ import { DemoDataProvider } from '../mock/DemoDataProvider';
 import { motion } from '@kit.MultimodalAwarenessKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 
-@Component
-struct WaveCanvas {
-  private settings: RenderingContextSettings = new RenderingContextSettings(true);
-  private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
-  private timer: number = -1;
-  private offset1: number = 0;
-  private offset2: number = 0;
-  private canvasW: number = 0;
-  private canvasH: number = 0;
-  private readonly frameInterval: number = 33;
-
-  aboutToDisappear(): void {
-    this.stop();
-  }
-
-  private start(): void {
-    if (this.timer !== -1 || this.canvasW <= 0) {
-      return;
-    }
-    this.draw();
-    this.timer = setInterval(() => {
-      this.draw();
-    }, this.frameInterval);
-  }
-
-  private stop(): void {
-    if (this.timer === -1) {
-      return;
-    }
-    clearInterval(this.timer);
-    this.timer = -1;
-  }
-
-  private draw(): void {
-    if (this.canvasW <= 0) {
-      return;
-    }
-    this.ctx.clearRect(0, 0, this.canvasW, this.canvasH);
-    const period: number = this.canvasW * 0.85;
-    this.offset1 = (this.offset1 + 1.8) % period;
-    this.offset2 = (this.offset2 + 1.1) % period;
-    this.drawWave(this.offset1, period, 'rgba(37,99,235,0.32)', 0);
-    this.drawWave(this.offset2, period, 'rgba(22,163,74,0.22)', -6);
-  }
-
-  private drawWave(offset: number, period: number, color: string, yOff: number): void {
-    const w: number = this.canvasW;
-    const h: number = this.canvasH;
-    const amp: number = 7;
-    const baseline: number = h * 0.42 + yOff;
-
-    this.ctx.beginPath();
-    let x: number = -(period * 2) + (offset % period);
-    this.ctx.moveTo(x, baseline);
-    while (x < w + period) {
-      this.ctx.quadraticCurveTo(x + period * 0.25, baseline - amp, x + period * 0.5, baseline);
-      this.ctx.quadraticCurveTo(x + period * 0.75, baseline + amp, x + period, baseline);
-      x += period;
-    }
-    this.ctx.lineTo(w + 1, h + 1);
-    this.ctx.lineTo(-1, h + 1);
-    this.ctx.closePath();
-    this.ctx.fillStyle = color;
-    this.ctx.fill();
-  }
-
-  build() {
-    Canvas(this.ctx)
-      .width('100%')
-      .height(52)
-      .onReady(() => {
-        this.start();
-      })
-      .onAreaChange((_old: Area, newV: Area) => {
-        this.canvasW = newV.width as number;
-        this.canvasH = newV.height as number;
-        this.start();
-      })
-  }
-}
+import { ProgressBar } from '../components/ProgressBar';
 
 @Component
 export struct DashboardPage {
   @StorageLink('guestMode') guestMode: boolean = false;
   @StorageLink('rootTabBarReserveHeight') rootTabBarReserveHeight: number = 0;
+  @StorageLink('currentTabIndex') @Watch('onPollingContextChanged') currentTabIndex: number = 0;
+  @StorageLink('isAppForeground') @Watch('onPollingContextChanged') isAppForeground: boolean = true;
+  @StorageLink('pollingInterval') @Watch('onPollingContextChanged') pollingInterval: number = AppConstants.DEFAULT_POLLING_INTERVAL;
   @State isLoading: boolean = false;
   @State isPullRefreshing: boolean = false;
   @State dlSpeed: number = 0;
@@ -102,10 +26,16 @@ export struct DashboardPage {
   @State ulData: number = 0;
   @State dlRateLimit: number = 0;
   @State ulRateLimit: number = 0;
+  @State freeSpaceOnDisk: number = -1;
+  @State altSpeedEnabled: boolean = false;
+  @State isTogglingAltSpeed: boolean = false;
   @State dhtNodes: number = 0;
   @State connectionStatus: string = '';
   @State totalTorrentCount: number = 0;
   @State downloadingCount: number = 0;
+  @State version: string = '';
+  @State showStats: boolean = false;
+  @State seedingCount: number = 0;
   @State pausedCount: number = 0;
   @State activeTorrents: TorrentInfo[] = [];
   @State averageSpeed: number = 0;
@@ -123,6 +53,7 @@ export struct DashboardPage {
   @State fabX: number = -1;
   @State fabY: number = -1;
   @State pageWidth: number = 0;
+  @State limitTop: number = 0;
   @State pageHeight: number = 0;
 
   private isRefreshing: boolean = false;
@@ -136,8 +67,8 @@ export struct DashboardPage {
   private fabDragStartX: number = 0;
   private fabDragStartY: number = 0;
   private suppressNextFabClick: boolean = false;
-  private readonly fabWidth: number = 92;
-  private readonly fabHeight: number = 48;
+  private readonly fabWidth: number = 82;
+  private readonly fabHeight: number = 40;
   private demoRefreshTick: number = 0;
   private holdingHandChangedCallback: Callback<motion.HoldingHandStatus> = (status: motion.HoldingHandStatus): void => {
     this.handleHoldingHandChanged(status);
@@ -145,6 +76,7 @@ export struct DashboardPage {
 
   aboutToAppear(): void {
     this.service = AppService.getService();
+    this.updateVersion();
     this.sessionStartTime = Date.now();
     this.startHoldingHandMonitoring();
     if (this.guestMode) {
@@ -271,11 +203,30 @@ export struct DashboardPage {
     });
   }
 
+  private updateVersion(): void {
+    if (!this.guestMode && this.service) {
+      this.service.getVersion().then((version: string) => { this.version = version.trim(); });
+    }
+  }
+
+  private onPollingContextChanged(): void {
+    this.stopAutoRefresh();
+    if (this.currentTabIndex === 0 && this.isAppForeground) {
+      this.updateVersion();
+      this.refreshData();
+      this.startAutoRefresh();
+    }
+  }
+
   private startAutoRefresh(): void {
+    if (this.currentTabIndex !== 0 || !this.isAppForeground) {
+      return;
+    }
     if (this.refreshInterval === -1) {
+      const interval: number = this.pollingInterval >= 1000 ? this.pollingInterval : AppConstants.DEFAULT_POLLING_INTERVAL;
       this.refreshInterval = setInterval(() => {
         this.refreshData();
-      }, 3000);
+      }, interval);
     }
   }
 
@@ -385,7 +336,11 @@ export struct DashboardPage {
     }
 
     try {
-      const info: TransferInfo | null = await this.service.fetchTransferInfo();
+      const torrents: TorrentInfo[] = await this.service.fetchTorrentList();
+      let info: TransferInfo | null = this.service.getLastSyncedTransferInfo();
+      if (info === null) {
+        info = await this.service.fetchTransferInfo();
+      }
       if (info !== null) {
         this.dlSpeed = info.dl_info_speed;
         this.ulSpeed = info.up_info_speed;
@@ -393,12 +348,14 @@ export struct DashboardPage {
         this.ulData = info.up_info_data;
         this.dlRateLimit = info.dl_rate_limit;
         this.ulRateLimit = info.up_rate_limit;
+        this.freeSpaceOnDisk = info.free_space_on_disk;
+        this.altSpeedEnabled = info.use_alt_speed_limits;
         this.dhtNodes = info.dht_nodes;
         this.connectionStatus = info.connection_status;
       }
 
-      const torrents: TorrentInfo[] = await this.service.fetchTorrentList();
       this.totalTorrentCount = torrents.length;
+      this.seedingCount = torrents.filter((t: TorrentInfo) => t.isCompleted() && !t.isPaused()).length;
       this.downloadingCount = 0;
       this.pausedCount = 0;
       this.totalDownloadedBytes = 0;
@@ -456,9 +413,12 @@ export struct DashboardPage {
     this.ulData = info.up_info_data;
     this.dlRateLimit = info.dl_rate_limit;
     this.ulRateLimit = info.up_rate_limit;
+    this.freeSpaceOnDisk = 5.6 * 1024 * 1024 * 1024 * 1024;
+    this.altSpeedEnabled = false;
     this.dhtNodes = info.dht_nodes;
     this.connectionStatus = info.connection_status;
     this.totalTorrentCount = torrents.length;
+    this.seedingCount = torrents.filter((t: TorrentInfo) => t.isCompleted() && !t.isPaused()).length;
     this.downloadingCount = 0;
     this.pausedCount = 0;
     this.totalDownloadedBytes = 0;
@@ -522,7 +482,7 @@ export struct DashboardPage {
       return '演示';
     }
     if (this.connectionStatus === 'connected') {
-      return '公网';
+      return '公网已连接';
     }
     if (this.connectionStatus === 'firewalled') {
       return '内网';
@@ -544,55 +504,6 @@ export struct DashboardPage {
       return $r('app.color.accent_color');
     }
     return $r('app.color.error_color');
-  }
-
-  private getStatusSummary(): string {
-    if (this.guestMode) {
-      return '演示数据';
-    }
-    if (this.connectionStatus === 'connected') {
-      return '公网';
-    }
-    if (this.connectionStatus === 'firewalled') {
-      return '内网';
-    }
-    if (this.connectionStatus === 'disconnected') {
-      return '离线';
-    }
-    return '检测中';
-  }
-
-  private getRatePercent(speed: number, limit: number): number {
-    if (limit > 0) {
-      return Math.max(0, Math.min(100, Math.floor((speed / limit) * 100)));
-    }
-    const totalSpeed = this.getTotalSpeed();
-    if (totalSpeed <= 0) {
-      return 0;
-    }
-    return Math.max(12, Math.min(100, Math.floor((speed / totalSpeed) * 100)));
-  }
-
-  private getDownloadPercent(): number {
-    return this.getRatePercent(this.dlSpeed, this.dlRateLimit);
-  }
-
-  private getUploadPercent(): number {
-    return this.getRatePercent(this.ulSpeed, this.ulRateLimit);
-  }
-
-  private getTrackWidth(percent: number, maxWidth: number): number {
-    if (percent <= 0) {
-      return 0;
-    }
-    return Math.max(36, Math.floor((maxWidth * percent) / 100));
-  }
-
-  private getPercentWidth(percent: number): string {
-    if (percent <= 0) {
-      return '0%';
-    }
-    return `${Math.min(100, Math.max(4, percent))}%`;
   }
 
   private formatDashboardSpeed(bytesPerSecond: number): string {
@@ -622,15 +533,15 @@ export struct DashboardPage {
 
   private formatHeroMetricSpeed(bytesPerSecond: number): string {
     if (bytesPerSecond < 1024) {
-      return `${bytesPerSecond.toFixed(0)}B/s`;
+      return `${bytesPerSecond.toFixed(0)} B/s`;
     }
     if (bytesPerSecond < 1024 * 1024) {
-      return `${(bytesPerSecond / 1024).toFixed(0)}KB/s`;
+      return `${(bytesPerSecond / 1024).toFixed(0)} KB/s`;
     }
     if (bytesPerSecond < 1024 * 1024 * 1024) {
-      return `${(bytesPerSecond / (1024 * 1024)).toFixed(1)}MB/s`;
+      return `${(bytesPerSecond / (1024 * 1024)).toFixed(1)} MB/s`;
     }
-    return `${(bytesPerSecond / (1024 * 1024 * 1024)).toFixed(1)}GB/s`;
+    return `${(bytesPerSecond / (1024 * 1024 * 1024)).toFixed(1)} GB/s`;
   }
 
   private getEtaText(): string {
@@ -648,59 +559,6 @@ export struct DashboardPage {
     const mm = minutes.toString().padStart(2, '0');
     const ss = seconds.toString().padStart(2, '0');
     return `${hh}:${mm}:${ss}`;
-  }
-
-  private getDownloadRailText(): string {
-    if (this.dlRateLimit > 0) {
-      return `${this.formatDashboardSpeed(this.dlSpeed)} · ${this.getDownloadPercent()}%`;
-    }
-    return this.formatDashboardSpeed(this.dlSpeed);
-  }
-
-  private getUploadRailText(): string {
-    if (this.ulRateLimit > 0) {
-      return `${this.formatDashboardSpeed(this.ulSpeed)} · ${this.getUploadPercent()}%`;
-    }
-    return this.formatDashboardSpeed(this.ulSpeed);
-  }
-
-  private getTaskStatusText(torrent: TorrentInfo): string {
-    if (torrent.isDownloading()) {
-      return '下载中';
-    }
-    if (torrent.isPaused()) {
-      return '暂停';
-    }
-    if (torrent.isCompleted()) {
-      return '已完成';
-    }
-    return torrent.getStateLabel();
-  }
-
-  private getTaskStatusFill(torrent: TorrentInfo): ResourceStr {
-    if (torrent.isDownloading()) {
-      return $r('app.color.dashboard_surface_info');
-    }
-    if (torrent.isPaused()) {
-      return $r('app.color.dashboard_surface_muted');
-    }
-    if (torrent.isCompleted()) {
-      return $r('app.color.dashboard_surface_success');
-    }
-    return $r('app.color.dashboard_surface_danger');
-  }
-
-  private getTaskStatusColor(torrent: TorrentInfo): ResourceStr {
-    if (torrent.isDownloading()) {
-      return $r('app.color.accent_color');
-    }
-    if (torrent.isPaused()) {
-      return $r('app.color.text_secondary');
-    }
-    if (torrent.isCompleted()) {
-      return $r('app.color.success_color');
-    }
-    return $r('app.color.error_color');
   }
 
   private getTaskProgressText(torrent: TorrentInfo): string {
@@ -782,6 +640,26 @@ export struct DashboardPage {
     this.showGlobalLimitSheet = true;
   }
 
+  private async handleToggleAltSpeed(): Promise<void> {
+    if (this.guestMode) {
+      this.showActionMessage('演示模式不支持切换备用限速');
+      return;
+    }
+    if (!this.service || this.isTogglingAltSpeed) {
+      return;
+    }
+    this.isTogglingAltSpeed = true;
+    const result = await this.service.toggleSpeedLimitsModeWithResult();
+    this.isTogglingAltSpeed = false;
+    if (result.success) {
+      this.altSpeedEnabled = await this.service.fetchSpeedLimitsMode();
+      this.showActionMessage(this.altSpeedEnabled ? '已开启备用限速（龟速模式）' : '已关闭备用限速');
+      await this.refreshData();
+    } else {
+      this.showActionMessage(result.error.length > 0 ? `切换备用限速失败：${result.error}` : '切换备用限速失败');
+    }
+  }
+
   private async handleSetGlobalLimit(): Promise<void> {
     if (!this.service) {
       return;
@@ -809,24 +687,9 @@ export struct DashboardPage {
 
   build() {
     Stack() {
-      // Gradient background layer — gives glassmorphism cards their colour to blur through
-      Column() {
-        Row()
-          .width('100%')
-          .height(440)
-          .linearGradient({
-            angle: 180,
-            colors: [[$r('app.color.page_gradient_top'), 0], [$r('app.color.page_gradient_mid'), 0.5], [$r('app.color.page_background'), 1]]
-          })
-        Blank()
-      }
-      .width('100%')
-      .height('100%')
-      .backgroundColor($r('app.color.page_background'))
-
       Refresh({ refreshing: $$this.isPullRefreshing }) {
         Scroll() {
-          Column({ space: 12 }) {
+          Column({ space: 9 }) {
             if (this.actionMessage.length > 0) {
               this.actionBanner()
             }
@@ -838,10 +701,10 @@ export struct DashboardPage {
             this.globalSpeedLimitCard()
           }
           .width('100%')
-          .padding({ left: 20, right: 20, top: 62, bottom: this.rootTabBarReserveHeight + 12 })
+          .padding({ left: 16, right: 16, top: 56, bottom: this.rootTabBarReserveHeight + 66 })
         }
         .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
+        .align(Alignment.Top).edgeEffect(EdgeEffect.Spring)
         .width('100%')
         .height('100%')
         .backgroundColor(Color.Transparent)
@@ -956,62 +819,32 @@ export struct DashboardPage {
   @Builder
   headerSection() {
     Row() {
-      Column({ space: 4 }) {
-        Text('仪表盘')
-          .fontSize(27)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'))
-      }
-      .alignItems(HorizontalAlign.Start)
-
+      Text('仪表盘').fontSize(26).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
       Blank()
-
-      Row({ space: 8 }) {
-        Circle()
-          .width(8)
-          .height(8)
-          .fill(this.getConnectionColor())
-        Text(this.getConnectionText())
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary'))
+      Row({ space: 6 }) {
+        if (this.connectionStatus === 'connected' && !this.guestMode) {
+          Image($r('app.media.tp_online')).width(8).height(8)
+        } else {
+          Circle().width(8).height(8).fill(this.getConnectionColor())
+        }
+        Text(this.getConnectionText()).fontSize(12).fontColor($r('app.color.text_primary'))
       }
-      .padding({ left: 12, right: 12, top: 9, bottom: 9 })
-      .backgroundColor($r('app.color.card_background'))
-      .backdropBlur(24)
-      .border({ width: 1, color: $r('app.color.dashboard_border_soft') })
-      .borderRadius(999)
-      .shadow({ radius: 10, color: '#0D0F172A', offsetX: 0, offsetY: 4 })
+      .height(28).padding({ left: 12, right: 12 }).backgroundColor($r('app.color.card_background')).borderRadius(20)
+      .border({ width: 1, color: $r('app.color.dashboard_border') })
     }
-    .width('100%')
-    .alignItems(VerticalAlign.Center)
+    .width('100%').height(36)
   }
 
   @Builder
   newTaskFloatingButton() {
     Stack() {
       Row({ space: 7 }) {
-        SymbolGlyph($r('sys.symbol.plus'))
-          .fontSize(17)
-          .fontColor([$r('app.color.accent_color')])
-        Text('新建')
-          .fontSize(13)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.accent_color'))
+        Image($r('app.media.tp_plus')).width(16).height(16)
+        Text('新建').fontSize(13).fontWeight(FontWeight.Bold).fontColor(Color.White)
       }
-      .width(this.fabWidth)
-      .height(48)
-      .padding({ left: 16, right: 18 })
-      .justifyContent(FlexAlign.Center)
-      .alignItems(VerticalAlign.Center)
-      .backgroundColor($r('app.color.glass_bg_elevated'))
-      .backdropBlur(24)
-      .border({
-        width: 1,
-        color: $r('app.color.glass_border')
-      })
-      .borderRadius(999)
-      .shadow({ radius: 18, color: '#242563EB', offsetX: 0, offsetY: 6 })
+      .width(this.fabWidth).height(this.fabHeight).justifyContent(FlexAlign.Center)
+      .backgroundColor($r('app.color.accent_color')).borderRadius(99)
+      .shadow({ radius: 12, color: '#400A59F7', offsetY: 5 })
       .position({ x: this.fabX < 0 ? this.clampFabX(this.pageWidth - this.fabWidth - 20) : this.fabX,
         y: this.fabY < 0 ? this.clampFabY(this.pageHeight - this.rootTabBarReserveHeight - this.fabHeight - 16) : this.fabY })
       .gesture(
@@ -1039,6 +872,10 @@ export struct DashboardPage {
           this.suppressNextFabClick = false;
           return;
         }
+        if (this.guestMode) {
+          this.showActionMessage('演示模式暂不支持添加任务');
+          return;
+        }
         AppService.pushPage('AddTorrent');
       })
     }
@@ -1049,311 +886,95 @@ export struct DashboardPage {
 
   @Builder
   heroSection() {
-    Column() {
-      Column({ space: 18 }) {
-        if (this.isLoading) {
-          Column({ space: 14 }) {
-            Row() {
-              Column({ space: 8 }) {
-                Row()
-                  .width(100)
-                  .height(12)
-                  .backgroundColor($r('app.color.dashboard_border_soft'))
-                  .borderRadius(999)
-                Row()
-                  .width(180)
-                  .height(36)
-                  .backgroundColor($r('app.color.dashboard_border'))
-                  .borderRadius(14)
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-            }
-            .width('100%')
-
-            Column({ space: 8 }) {
-              Row()
-                .width('100%')
-                .height(32)
-                .backgroundColor($r('app.color.dashboard_surface_success'))
-                .borderRadius(999)
-              Row()
-                .width('100%')
-                .height(32)
-                .backgroundColor($r('app.color.dashboard_surface_warning'))
-                .borderRadius(999)
-            }
-            .width('100%')
-
-            Row({ space: 8 }) {
-              this.summarySkeletonChip()
-              this.summarySkeletonChip()
-              this.summarySkeletonChip()
-            }
-            .width('100%')
-          }
-          .width('100%')
-        } else {
-          Row() {
-            Column({ space: 6 }) {
-              Row({ space: 8 }) {
-                Row()
-                  .width(4)
-                  .height(16)
-                  .backgroundColor('#5EEAD4')
-                  .borderRadius(999)
-                Text('总速率')
-                  .fontSize(12)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor('#B9D8F4')
-              }
-
-              Text(this.formatDashboardSpeed(this.getTotalSpeed()))
-                .fontSize(40)
-                .fontWeight(FontWeight.Bold)
-                .fontColor('#FFFFFF')
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-              Text(`累计 ${FormatUtils.formatFileSize(this.totalDownloadedBytes)}`)
-                .fontSize(11)
-                .fontWeight(FontWeight.Medium)
-                .fontColor('#A9C4DE')
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-
-            Column({ space: 6 }) {
-              Text(this.getStatusSummary())
-                .fontSize(13)
-                .fontWeight(FontWeight.Bold)
-                .fontColor('#FFFFFF')
-            }
-            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-            .backgroundColor('#1FFFFFFF')
-            .border({ width: 1, color: '#2EFFFFFF' })
-            .borderRadius(18)
-            .alignItems(HorizontalAlign.End)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Top)
-
-          Column({ space: 10 }) {
-            this.transferRail('下载', this.getDownloadRailText(), this.getDownloadPercent(), '#5EEAD4')
-            this.transferRail('上传', this.getUploadRailText(), this.getUploadPercent(), '#FDBA74')
-          }
-          .width('100%')
-          .padding({ left: 12, right: 12, top: 12, bottom: 12 })
-          .backgroundColor('#12FFFFFF')
-          .border({ width: 1, color: '#1FFFFFFF' })
-          .borderRadius(18)
-
-          Row({ space: 8 }) {
-            this.heroMetricChip('平均', this.getAverageSpeedText())
-            this.heroMetricChip('峰值', this.getPeakSpeedText())
-            this.heroMetricChip('剩余', this.getEtaText())
-          }
-          .width('100%')
-        }
-      }
-      .width('100%')
-      .padding({ left: 18, right: 18, top: 18, bottom: this.isLoading ? 18 : 12 })
-
-      if (!this.isLoading) {
-        WaveCanvas()
-      }
-    }
-    .width('100%')
-    .linearGradient({
-      angle: 135,
-      colors: [
-        ['#102A43', 0],
-        ['#125C7A', 0.58],
-        ['#0F766E', 1]
-      ]
-    })
-    .border({ width: 1, color: '#2EFFFFFF' })
-    .borderRadius(24)
-    .clip(true)
-    .shadow({
-      radius: 24,
-      color: '#240F172A',
-      offsetX: 0,
-      offsetY: 10
-    })
-  }
-
-  @Builder
-  transferRail(label: string, value: string, percent: number, fillColor: string) {
-    Column({ space: 6 }) {
+    Column({ space: 4 }) {
       Row() {
-        Text(label)
-          .fontSize(11)
-          .fontWeight(FontWeight.Medium)
-          .fontColor('#B9D8F4')
+        Text('实时总速率').fontSize(12).fontColor('#DBEAFE')
         Blank()
-        Text(value)
-          .fontSize(11)
-          .fontWeight(FontWeight.Bold)
-          .fontColor('#FFFFFF')
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.guestMode ? '示例体验' : `qB ${this.version || '--'}`).fontSize(11).fontColor(Color.White)
+          .padding({ left: 10, right: 10, top: 5, bottom: 5 }).backgroundColor('#29FFFFFF').borderRadius(99)
       }
       .width('100%')
-
-      Stack({ alignContent: Alignment.Start }) {
-        Row()
-          .width('100%')
-          .height(6)
-          .backgroundColor('#24FFFFFF')
-          .borderRadius(999)
-        Row()
-          .width(this.getPercentWidth(percent))
-          .height(6)
-          .backgroundColor(fillColor)
-          .borderRadius(999)
+      Text(this.formatDashboardSpeed(this.getTotalSpeed()))
+        .fontSize(34).fontWeight(FontWeight.Bold).fontColor(Color.White)
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      Text(`本次会话累计下载 ${FormatUtils.formatFileSize(this.dlData)}`).fontSize(11).fontColor('#DBEAFE')
+      Row({ space: 8 }) {
+        this.heroMetricChip('平均速率', this.getAverageSpeedText())
+        this.heroMetricChip('峰值速率', this.getPeakSpeedText())
+        this.heroMetricChip('预计完成', this.getEtaText())
       }
-      .width('100%')
+      .margin({ top: 5 })
+      if (this.showStats) {
+        Text(`运行 ${this.getSessionText()} · 上传 ${FormatUtils.formatFileSize(this.ulData)}`)
+          .fontSize(12).fontColor(Color.White)
+        Text(`累计下载 ${FormatUtils.formatFileSize(this.totalDownloadedBytes)} · 剩余磁盘 ${this.freeSpaceOnDisk >= 0 ? FormatUtils.formatFileSize(this.freeSpaceOnDisk) : '--'}`)
+          .fontSize(12).fontColor(Color.White)
+      }
     }
-    .width('100%')
+    .width('100%').alignItems(HorizontalAlign.Start).padding({ left: 18, right: 18, top: 14, bottom: 14 })
+    .constraintSize({ minHeight: 160 }).justifyContent(FlexAlign.SpaceBetween)
+    .linearGradient({ angle: 149, colors: [['#0A59F7', 0], ['#1E40AF', 0.714]] }).borderRadius(22)
+    .onClick(() => { this.showStats = !this.showStats; })
   }
 
   @Builder
   heroMetricChip(label: string, value: string) {
-    Column({ space: 4 }) {
-      Text(label)
-        .fontSize(10)
-        .fontWeight(FontWeight.Medium)
-        .fontColor('#B9D8F4')
-      Text(value)
-        .fontSize(14)
-        .fontWeight(FontWeight.Bold)
-        .fontColor('#FFFFFF')
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    Column({ space: 3 }) {
+      Text(label).fontSize(10).fontColor('#BFDBFE')
+      Text(value).minFontSize(10).maxFontSize(13)
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontWeight(FontWeight.Bold)
+        .fontColor(Color.White)
     }
-    .layoutWeight(1)
-    .padding({ left: 10, right: 10, top: 10, bottom: 10 })
-    .backgroundColor('#14FFFFFF')
-    .border({ width: 1, color: '#24FFFFFF' })
-    .borderRadius(16)
-    .alignItems(HorizontalAlign.Start)
+    .layoutWeight(1).height(46).alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.Center)
+    .padding({ left: 10, right: 6 }).backgroundColor('#29FFFFFF').borderRadius(12)
   }
 
   @Builder
   bentoGrid() {
-    Column({ space: 10 }) {
+    Column({ space: 9 }) {
       Row({ space: 10 }) {
-        this.metricCard('下载速度', this.formatDashboardSpeed(this.dlSpeed),
-          this.dlRateLimit > 0 ? `限速 ${this.formatDashboardSpeed(this.dlRateLimit)}` : '不限速',
-          '#14A38B', $r('app.color.success_color'), 108)
-        this.metricCard('上传速度', this.formatDashboardSpeed(this.ulSpeed),
-          this.ulRateLimit > 0 ? `限速 ${this.formatDashboardSpeed(this.ulRateLimit)}` : '不限速',
-          '#C97716', $r('app.color.warning_color'), 108)
+        this.metricCard('下载速度', this.formatHeroMetricSpeed(this.dlSpeed),
+          this.dlRateLimit > 0 ? `限速 ${this.formatDashboardSpeed(this.dlRateLimit)}` : '不限速', $r('app.media.tp_down'))
+        this.metricCard('上传速度', this.formatHeroMetricSpeed(this.ulSpeed),
+          this.ulRateLimit > 0 ? `限速 ${this.formatDashboardSpeed(this.ulRateLimit)}` : '不限速', $r('app.media.tp_up'))
       }
-      .width('100%')
-
       Row({ space: 10 }) {
-        this.metricCard('下载任务', `${this.downloadingCount}`, '下载中',
-          '#2563EB', $r('app.color.accent_color'), 96)
-        this.metricCard('DHT 节点', `${this.dhtNodes}`,
-          this.dhtNodes > 200 ? '健康' : this.dhtNodes > 30 ? '连接' : '搜索',
-          '#64748B', $r('app.color.text_secondary'), 96)
+        this.metricCard('进行中任务', `${this.downloadingCount} / ${this.totalTorrentCount}`,
+          `${this.pausedCount} 已暂停 · ${this.seedingCount} 做种`, $r('app.media.tp_tasks'))
+        this.metricCard('DHT 节点', this.dhtNodes.toString(),
+          this.dhtNodes > 200 ? '网络健康' : this.dhtNodes > 30 ? '已连接' : '搜索中', $r('app.media.tp_dht'))
       }
-      .width('100%')
     }
-    .width('100%')
   }
 
   @Builder
-  metricCard(title: string, value: string, caption: string, accent: string, dotColor: ResourceStr, height: number) {
-    Row({ space: 12 }) {
-      Row()
-        .width(4)
-        .height('100%')
-        .backgroundColor(accent)
-        .borderRadius(999)
-
-      Column({ space: 8 }) {
-        Row({ space: 6 }) {
-          Circle()
-            .width(7)
-            .height(7)
-            .fill(dotColor)
-          Text(title)
-            .fontSize(11)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_secondary'))
-        }
-
-        if (this.isLoading) {
-          Row()
-            .width(80)
-            .height(28)
-            .backgroundColor($r('app.color.dashboard_border_soft'))
-            .borderRadius(10)
-        } else {
-          Text(value)
-            .minFontSize(14)
-            .maxFontSize(26)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.text_primary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-
-        Text(caption)
-          .fontSize(11)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.tab_inactive_fg'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+  metricCard(title: string, value: string, caption: string, dot: Resource) {
+    Column({ space: 4 }) {
+      Row({ space: 6 }) {
+        Image(dot).width(7).height(7)
+        Text(title).fontSize(12).fontColor($r('app.color.text_secondary'))
       }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start)
-      .justifyContent(FlexAlign.SpaceBetween)
+      Text(value).minFontSize(13).maxFontSize(20).fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      Text(caption).fontSize(11).fontColor($r('app.color.text_hint'))
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
     }
-    .layoutWeight(1)
-    .height(height)
-    .padding({ left: 12, right: 14, top: 14, bottom: 14 })
-    .backgroundColor($r('app.color.card_background'))
-    .border({ width: 1, color: $r('app.color.dashboard_border_soft') })
-    .borderRadius(20)
-    .shadow({ radius: 14, color: '#0D1D4ED8', offsetX: 0, offsetY: 6 })
+    .layoutWeight(1).height(83).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor($r('app.color.card_background')).borderRadius(20)
+    .border({ width: 1, color: $r('app.color.dashboard_border') })
   }
 
   @Builder
   tasksSection() {
-    Column({ space: 10 }) {
+    Column({ space: 8 }) {
       Row() {
-        Column({ space: 4 }) {
-          Text('活动任务')
-            .fontSize(16)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_primary'))
-          Text(`${this.downloadingCount} 个进行中`)
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_secondary'))
-        }
-        .alignItems(HorizontalAlign.Start)
-
+        Text('活动任务').fontSize(15).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
         Blank()
-
-        if (this.downloadingCount > 0 && !this.guestMode) {
-          Text('查看全部')
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.accent_color'))
-            .onClick(() => {
-              AppStorage.setOrCreate('currentTabIndex', 1);
-            })
-        }
+        Text('查看全部 ›').fontSize(12).fontColor($r('app.color.accent_color'))
+          .onClick(() => { this.currentTabIndex = 1; })
       }
       .width('100%')
-
       if (this.isLoading) {
         this.tasksSkeleton()
       } else if (this.activeTorrents.length === 0) {
@@ -1371,34 +992,9 @@ export struct DashboardPage {
         }, (torrent: TorrentInfo) => this.getTaskRenderKey(torrent))
       }
     }
-    .width('100%')
-    .padding(12)
-    .backgroundColor($r('app.color.glass_bg_elevated'))
-    .backdropBlur(24)
-    .border({ width: 1, color: $r('app.color.glass_border') })
-    .borderRadius(24)
-    .shadow({ radius: 16, color: '#100F172A', offsetX: 0, offsetY: 6 })
-  }
-
-  @Builder
-  summarySkeletonChip() {
-    Column({ space: 4 }) {
-      Row()
-        .width(46)
-        .height(10)
-        .backgroundColor($r('app.color.dashboard_border_soft'))
-        .borderRadius(999)
-      Row()
-        .width(68)
-        .height(14)
-        .backgroundColor($r('app.color.dashboard_border'))
-        .borderRadius(999)
-    }
-    .layoutWeight(1)
-    .padding({ left: 10, right: 10, top: 12, bottom: 12 })
-    .backgroundColor($r('app.color.dashboard_surface_soft'))
-    .borderRadius(18)
-    .alignItems(HorizontalAlign.Start)
+    .width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 })
+    .backgroundColor($r('app.color.card_background')).borderRadius(20)
+    .border({ width: 1, color: $r('app.color.dashboard_border') })
   }
 
   @Builder
@@ -1462,46 +1058,17 @@ export struct DashboardPage {
 
   @Builder
   taskRow(index: number) {
-    Row() {
-      Column({ space: 4 }) {
-        Text(this.activeTorrents[index].name)
-          .fontSize(13)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(`${this.getTaskProgressText(this.activeTorrents[index])} · ↓ ${this.formatDashboardSpeed(this.activeTorrents[index].dlspeed)} · ${this.getTaskEtaText(this.activeTorrents[index])}`)
-          .fontSize(11)
-          .fontWeight(FontWeight.Normal)
-          .fontColor($r('app.color.text_secondary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start)
-
-      Row() {
-        Text(this.getTaskStatusText(this.activeTorrents[index]))
-          .fontSize(11)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.getTaskStatusColor(this.activeTorrents[index]))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-      .backgroundColor(this.getTaskStatusFill(this.activeTorrents[index]))
-      .borderRadius(999)
-      .constraintSize({ maxWidth: 88 })
+    Column({ space: 5 }) {
+      Text(this.activeTorrents[index].name).fontSize(13).fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      Text(`${this.getTaskProgressText(this.activeTorrents[index])} · ↓ ${this.formatHeroMetricSpeed(this.activeTorrents[index].dlspeed)} · ${this.getTaskEtaText(this.activeTorrents[index])}`)
+        .fontSize(11).fontColor($r('app.color.text_secondary'))
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      ProgressBar({ progress: this.activeTorrents[index].progress, barHeight: 4 })
     }
-    .width('100%')
-    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-    .backgroundColor($r('app.color.card_background'))
-    .border({ width: 1, color: $r('app.color.dashboard_border_soft') })
-    .borderRadius(18)
-    .alignItems(VerticalAlign.Top)
-    .onClick(() => {
-      this.toggleTaskExpanded(this.activeTorrents[index].hash);
-    })
+    .width('100%').height(65).alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.Center)
+    .padding({ left: 12, right: 12 }).backgroundColor($r('app.color.dashboard_surface_muted')).borderRadius(14)
+    .onClick(() => { this.toggleTaskExpanded(this.activeTorrents[index].hash); })
   }
 
   @Builder
@@ -1621,40 +1188,34 @@ export struct DashboardPage {
     .alignItems(HorizontalAlign.Start)
   }
 
+  private overlapsLimitCard(): boolean {
+    return this.fabY < this.limitTop + 55 && this.fabY + this.fabHeight > this.limitTop + 4;
+  }
+
   @Builder
   globalSpeedLimitCard() {
     Row() {
-      Column({ space: 4 }) {
-        Text('全局限速')
-          .fontSize(14)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'))
-        Text(this.getGlobalLimitSummaryText())
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_secondary'))
+      Column({ space: 3 }) {
+        Text('全局限速').fontSize(14).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+        Text(this.getGlobalLimitSummaryText()).fontSize(12).fontColor($r('app.color.text_secondary'))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start)
-
-      Text('修改')
-        .fontSize(12)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.accent_color'))
+      .layoutWeight(1).alignItems(HorizontalAlign.Start)
+      Text('修改').fontSize(12).fontColor($r('app.color.accent_color'))
+        .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(99)
         .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-        .backgroundColor($r('app.color.dashboard_surface_info'))
-        .borderRadius(999)
     }
-    .width('100%')
-    .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-    .backgroundColor($r('app.color.glass_bg_card'))
-    .backdropBlur(24)
-    .border({ width: 1, color: $r('app.color.glass_border') })
-    .borderRadius(20)
-    .alignItems(VerticalAlign.Center)
-    .onClick(() => {
-      this.openGlobalLimitSheet();
+    .height(59)
+    .padding({
+      left: this.overlapsLimitCard() && this.fabX < this.pageWidth / 2 ? this.fabWidth + 18 : 16,
+      right: this.overlapsLimitCard() && this.fabX >= this.pageWidth / 2 ? this.fabWidth + 18 : 16
     })
+    .onAreaChange((_previous: Area, area: Area) => {
+      this.limitTop = area.globalPosition.y as number;
+    })
+    .backgroundColor($r('app.color.card_background')).borderRadius(20)
+    .border({ width: 1, color: $r('app.color.dashboard_border') })
+    .onClick(() => { this.openGlobalLimitSheet(); })
   }
 
   @Builder
@@ -1701,6 +1262,11 @@ export struct DashboardPage {
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
+        Text(this.altSpeedEnabled ? '龟速模式 · 已开启' : '龟速模式 · 已关闭').fontSize(12)
+          .fontColor($r('app.color.accent_color'))
+          .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(99)
+          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+          .onClick(() => { this.handleToggleAltSpeed(); })
         Text('对所有任务生效，0 或留空表示不限速')
           .fontSize(13)
           .fontColor($r('app.color.text_secondary'))

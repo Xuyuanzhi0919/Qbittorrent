@@ -28,6 +28,20 @@
             "actions": [
               "ohos.want.action.home"
             ]
+          },
+          {
+            "actions": [
+              "ohos.want.action.viewData"
+            ],
+            "uris": [
+              {
+                "scheme": "magnet"
+              },
+              {
+                "scheme": "file",
+                "type": "application/x-bittorrent"
+              }
+            ]
           }
         ]
       }

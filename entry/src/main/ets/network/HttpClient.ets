@@ -1,7 +1,7 @@
 import { http } from '@kit.NetworkKit';
 import { AppConstants } from '../common/constants/AppConstants';
 import { ApiResult } from '../model/ApiResult';
-import { LogUtil } from '@pura/harmony-utils';
+import { Logger } from '../common/utils/Logger';
 
 export class HttpClient {
   private baseUrl: string = '';
@@ -9,7 +9,6 @@ export class HttpClient {
   private sidCookieName: string = 'SID';
   private apiKey: string = '';
   private origin: string = '';
-  private request: http.HttpRequest | null = null;
   private static instance: HttpClient | null = null;
 
   static getInstance(): HttpClient {
@@ -53,20 +52,17 @@ export class HttpClient {
     this.sid = '';
     this.sidCookieName = 'SID';
     this.apiKey = '';
-    this.destroyRequest();
   }
 
   clearSid(): void {
     this.sid = '';
     this.sidCookieName = 'SID';
-    this.destroyRequest();
   }
 
   async get(path: string): Promise<ApiResult<string>> {
     const url: string = this.baseUrl + path;
-    LogUtil.info('GET ' + url + ' SID=' + (this.sid.length > 0 ? this.sid.substring(0, 8) + '...' : 'empty'));
+    const request: http.HttpRequest = http.createHttp();
     try {
-      const request: http.HttpRequest = this.getRequest();
       const response: http.HttpResponse = await request.request(url, {
         method: http.RequestMethod.GET,
         header: this.buildHeaders(),
@@ -74,46 +70,55 @@ export class HttpClient {
         readTimeout: AppConstants.HTTP_TIMEOUT,
       });
       const code: number = response.responseCode as number;
-      LogUtil.info('GET ' + path + ' response: ' + code);
-      if (code === 403) {
-        LogUtil.warn('Auth failed - SID may be invalid');
+      if (code === 401 || code === 403) {
+        Logger.warn('GET ' + path + ' auth failed: ' + code);
       }
-      const result: ApiResult<string> = this.handleResponse(response);
-      return result;
+      return this.handleResponse(response);
     } catch (err) {
-      LogUtil.error('GET error: ' + JSON.stringify(err));
+      Logger.error('GET error (' + path + '): ' + JSON.stringify(err));
       return ApiResult.fail<string>('网络请求失败');
+    } finally {
+      request.destroy();
     }
   }
 
   async post(path: string, params: Record<string, string>): Promise<ApiResult<string>> {
     const url: string = this.baseUrl + path;
-    LogUtil.info('POST ' + url);
+    const request: http.HttpRequest = http.createHttp();
     try {
-      const request: http.HttpRequest = this.getRequest();
       const body: string = this.encodeFormData(params);
       const headers: Record<string, string> = this.buildHeaders();
-      headers['Content-Type'] = 'application/x-www-form-urlencoded';
-      const response: http.HttpResponse = await request.request(url, {
+      const options: http.HttpRequestOptions = {
         method: http.RequestMethod.POST,
         header: headers,
-        extraData: body,
         connectTimeout: AppConstants.HTTP_TIMEOUT,
         readTimeout: AppConstants.HTTP_TIMEOUT,
-      });
+      };
+      if (body.length > 0) {
+        headers['Content-Type'] = 'application/x-www-form-urlencoded';
+        options.extraData = body;
+      } else {
+        headers['Content-Length'] = '0';
+      }
+      const response: http.HttpResponse = await request.request(url, options);
       const result: ApiResult<string> = this.handleResponse(response);
+      if (!result.success) {
+        Logger.warn('POST ' + path + ' failed: status=' + result.statusCode + ', error=' + result.error);
+      }
       return result;
     } catch (err) {
-      LogUtil.error('POST error: ' + JSON.stringify(err));
+      Logger.error('POST error (' + path + '): ' + JSON.stringify(err));
       return ApiResult.fail<string>('网络请求失败');
+    } finally {
+      request.destroy();
     }
   }
 
   async postMultipart(path: string, formFields: Record<string, string>, filePath: string, fileName: string): Promise<ApiResult<string>> {
     const url: string = this.baseUrl + path;
-    LogUtil.info('POST (multipart) ' + url + ' file=' + fileName);
+    Logger.info('POST (multipart) ' + path + ' file=' + fileName);
+    const request: http.HttpRequest = http.createHttp();
     try {
-      const request: http.HttpRequest = this.getRequest();
       const headers: Record<string, string> = this.buildHeaders();
       const multiFormDataList: http.MultiFormData[] = [
         {
@@ -138,72 +143,65 @@ export class HttpClient {
         connectTimeout: AppConstants.HTTP_TIMEOUT,
         readTimeout: 60000,
       });
-      const result: ApiResult<string> = this.handleResponse(response);
-      return result;
+      return this.handleResponse(response);
     } catch (err) {
-      LogUtil.error('Multipart POST error: ' + JSON.stringify(err));
+      Logger.error('Multipart POST error: ' + JSON.stringify(err));
       return ApiResult.fail<string>('文件上传失败');
+    } finally {
+      request.destroy();
     }
   }
 
   async postForLogin(path: string, params: Record<string, string>): Promise<ApiResult<string>> {
     const url: string = this.baseUrl + path;
-    LogUtil.info('POST (login) ' + url);
+    Logger.info('POST (login) ' + path);
+    const request: http.HttpRequest = http.createHttp();
     try {
-      const request: http.HttpRequest = this.getRequest();
       const body: string = this.encodeFormData(params);
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Accept': 'text/plain',
+        'Cache-Control': 'no-cache',
+      };
+      if (this.origin.length > 0) {
+        headers['Origin'] = this.origin;
+        headers['Referer'] = this.origin + '/';
+      }
       const response: http.HttpResponse = await request.request(url, {
         method: http.RequestMethod.POST,
-        header: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'Accept': 'text/plain',
-          'Cache-Control': 'no-cache',
-        },
+        header: headers,
         extraData: body,
         connectTimeout: AppConstants.HTTP_TIMEOUT,
         readTimeout: AppConstants.HTTP_TIMEOUT,
       });
 
-      LogUtil.info('Login response code: ' + response.responseCode);
+      Logger.info('Login response code: ' + response.responseCode);
       this.logLoginResponseDiagnostics(response);
 
       const statusCode: number = response.responseCode as number;
       if (statusCode === 204) {
         const hasSid: boolean = this.extractSidFromResponse(response);
         if (!hasSid) {
-          LogUtil.warn('Login returned 204 without SID cookie, continue with session verification');
+          Logger.warn('Login returned 204 without SID cookie, continue with session verification');
         }
         return ApiResult.ok<string>('Ok.', statusCode);
       }
       if (statusCode === 200 || statusCode === 201) {
         const resultStr: string = typeof response.result === 'string' ? (response.result as string).trim() : JSON.stringify(response.result);
-        LogUtil.info('Login result: ' + resultStr);
+        Logger.info('Login result: ' + resultStr);
         if (resultStr === 'Ok.') {
           this.extractSidFromResponse(response);
         } else {
-          LogUtil.warn('Login rejected: ' + resultStr + ', SID not extracted');
+          Logger.warn('Login rejected: ' + resultStr + ', SID not extracted');
         }
         return ApiResult.ok<string>(resultStr, statusCode);
       }
       return ApiResult.fail<string>(this.buildHttpErrorMessage('登录失败', response), statusCode);
     } catch (err) {
-      const errMsg: string = '' + err;
-      LogUtil.error('Login error: ' + errMsg);
+      Logger.error('Login error: ' + JSON.stringify(err));
       return ApiResult.fail<string>('登录请求失败');
-    }
-  }
-
-  private getRequest(): http.HttpRequest {
-    if (this.request === null) {
-      this.request = http.createHttp();
-    }
-    return this.request;
-  }
-
-  private destroyRequest(): void {
-    if (this.request !== null) {
-      this.request.destroy();
-      this.request = null;
+    } finally {
+      request.destroy();
     }
   }
 
@@ -224,14 +222,12 @@ export class HttpClient {
       }
 
       const headerStr: string = JSON.stringify(response.header);
-      LogUtil.info('Response headers: ' + headerStr);
       if (this.extractSidFromCookie(headerStr)) {
         return this.sid.length > 0;
-      } else {
-        LogUtil.warn('No SID found in response headers');
       }
+      Logger.warn('No SID found in response headers');
     } catch (err) {
-      LogUtil.warn('SID extraction skipped: ' + err);
+      Logger.warn('SID extraction skipped: ' + JSON.stringify(err));
     }
     return false;
   }
@@ -245,21 +241,22 @@ export class HttpClient {
       const sidInSetCookie: boolean = this.hasSidCookie(setCookie);
       const sidInCookieHeader: boolean = this.hasSidCookie(cookieHeader);
       const sidInResponseCookies: boolean = this.hasSidCookie(response.cookies);
-      LogUtil.info('Login response header keys: ' + keys.join(','));
-      LogUtil.info('Login response Set-Cookie length=' + setCookie.length +
-        ', Cookie length=' + cookieHeader.length +
-        ', response.cookies length=' + response.cookies.length);
-      LogUtil.info('Login response SID flags: setCookie=' + sidInSetCookie +
+      Logger.info('Login response header keys: ' + keys.join(','));
+      Logger.info('Login response SID flags: setCookie=' + sidInSetCookie +
         ', cookieHeader=' + sidInCookieHeader +
         ', responseCookies=' + sidInResponseCookies);
     } catch (err) {
-      LogUtil.warn('Login diagnostics skipped: ' + err);
+      Logger.warn('Login diagnostics skipped: ' + JSON.stringify(err));
     }
   }
 
   private buildHeaders(): Record<string, string> {
     const headers: Record<string, string> = {};
     headers['Accept'] = 'application/json';
+    if (this.origin.length > 0) {
+      headers['Origin'] = this.origin;
+      headers['Referer'] = this.origin + '/';
+    }
     if (this.apiKey.length > 0) {
       headers['Authorization'] = 'Bearer ' + this.apiKey;
     } else if (this.sid.length > 0) {
@@ -270,7 +267,7 @@ export class HttpClient {
 
   private handleResponse(response: http.HttpResponse): ApiResult<string> {
     const statusCode: number = response.responseCode as number;
-    if (statusCode === 200 || statusCode === 201) {
+    if (statusCode === 200 || statusCode === 201 || statusCode === 204) {
       const result: string = this.responseResultToString(response);
       return ApiResult.ok<string>(result, statusCode);
     }
@@ -292,6 +289,9 @@ export class HttpClient {
   private responseResultToString(response: http.HttpResponse): string {
     if (typeof response.result === 'string') {
       return response.result as string;
+    }
+    if (response.result === undefined || response.result === null) {
+      return '';
     }
     return JSON.stringify(response.result);
   }
@@ -337,72 +337,82 @@ export class HttpClient {
   }
 
   private hasSidCookie(cookie: string): boolean {
-    return this.findSidCookiePair(cookie).length > 0;
+    return HttpClient.parseSidCookiePair(cookie).length > 0;
   }
 
   private extractSidFromCookie(cookie: string): boolean {
-    const pair: string = this.findSidCookiePair(cookie);
+    const pair: string = HttpClient.parseSidCookiePair(cookie);
     if (pair.length === 0) {
       return false;
     }
     const equalIndex: number = pair.indexOf('=');
     this.sidCookieName = pair.substring(0, equalIndex);
     this.sid = pair.substring(equalIndex + 1);
-    LogUtil.info('Extracted SID cookie: ' + this.sidCookieName + '=' + this.sid.substring(0, 8) + '...');
+    Logger.info('Extracted SID cookie: ' + this.sidCookieName + ' (len=' + this.sid.length + ')');
     return true;
   }
 
-  private findSidCookiePair(cookie: string): string {
-    const normalizedCookie: string = cookie.toLowerCase();
-    const sidIndex: number = normalizedCookie.indexOf('sid');
-    if (sidIndex < 0) {
+  static parseSidCookiePair(cookie: string): string {
+    if (!cookie || cookie.length === 0) {
       return '';
     }
-    let start: number = sidIndex;
-    while (start > 0) {
-      const previous: string = cookie.substring(start - 1, start);
-      if (previous === ';' || previous === ',' || previous === '"' || previous === '[') {
+    let fallbackPair: string = '';
+    let cursor: number = 0;
+    const len: number = cookie.length;
+    while (cursor < len) {
+      while (cursor < len && HttpClient.isTokenBoundary(cookie.charAt(cursor))) {
+        cursor++;
+      }
+      if (cursor >= len) {
         break;
       }
-      start--;
+      const nextBoundary: number = HttpClient.findNearestSeparator(cookie, cursor);
+      const token: string = cookie.substring(cursor, nextBoundary).trim();
+      cursor = nextBoundary + 1;
+
+      const eqIndex: number = token.indexOf('=');
+      if (eqIndex <= 0 || eqIndex >= token.length - 1) {
+        continue;
+      }
+      const rawName: string = token.substring(0, eqIndex).trim();
+      const rawValue: string = token.substring(eqIndex + 1).trim();
+      if (rawName.length === 0 || rawValue.length === 0) {
+        continue;
+      }
+      const lowerName: string = rawName.toLowerCase();
+      if (HttpClient.isCookieAttributeName(lowerName)) {
+        continue;
+      }
+      if (lowerName === 'sid') {
+        return rawName + '=' + rawValue;
+      }
+      if (fallbackPair.length === 0 && lowerName.indexOf('sid') >= 0) {
+        fallbackPair = rawName + '=' + rawValue;
+      }
     }
-    while (start < cookie.length && this.isCookieSeparator(cookie.substring(start, start + 1))) {
-      start++;
-    }
-    const equalIndex: number = cookie.indexOf('=', start);
-    const nextSeparator: number = this.findNextCookieSeparator(cookie, start);
-    if (equalIndex <= start || equalIndex > nextSeparator) {
-      return '';
-    }
-    const name: string = cookie.substring(start, equalIndex);
-    if (name.toLowerCase().indexOf('sid') < 0) {
-      return '';
-    }
-    let end: number = nextSeparator;
-    if (end <= equalIndex + 1) {
-      end = cookie.length;
-    }
-    return cookie.substring(start, end);
+    return fallbackPair;
   }
 
-  private findNextCookieSeparator(cookie: string, start: number): number {
-    let end: number = cookie.indexOf(';', start);
-    if (end < 0) {
-      end = cookie.indexOf(',', start);
+  private static findNearestSeparator(cookie: string, start: number): number {
+    let minIndex: number = cookie.length;
+    const separators: string[] = [';', ',', '"', ']', '\n', '\r'];
+    for (const sep of separators) {
+      const idx: number = cookie.indexOf(sep, start);
+      if (idx >= 0 && idx < minIndex) {
+        minIndex = idx;
+      }
     }
-    if (end < 0) {
-      end = cookie.indexOf('"', start);
-    }
-    if (end < 0) {
-      end = cookie.indexOf(']', start);
-    }
-    if (end < 0) {
-      end = cookie.length;
-    }
-    return end;
+    return minIndex;
   }
 
-  private isCookieSeparator(char: string): boolean {
-    return char === ';' || char === ',' || char === '"' || char === '[' || char === ' ';
+  private static isTokenBoundary(char: string): boolean {
+    return char === ';' || char === ',' || char === '"' || char === '[' ||
+      char === ']' || char === ' ' || char === '\t' || char === '\n' || char === '\r';
+  }
+
+  private static isCookieAttributeName(lowerName: string): boolean {
+    return lowerName === 'path' || lowerName === 'domain' || lowerName === 'expires' ||
+      lowerName === 'max-age' || lowerName === 'samesite' || lowerName === 'secure' ||
+      lowerName === 'httponly' || lowerName === 'priority';
   }
 }

@@ -18,7 +18,25 @@ export default class EntryAbility extends UIAbility {
       hilog.error(DOMAIN, TAG, 'Failed to set colorMode: %{public}s', JSON.stringify(err));
     }
     PreferencesStore.getInstance().init(this.context);
+    AppStorage.setOrCreate('isAppForeground', true);
+    this.handleIncomingWant(want);
     hilog.info(DOMAIN, TAG, 'Ability onCreate');
+  }
+
+  onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+    this.handleIncomingWant(want);
+    hilog.info(DOMAIN, TAG, 'Ability onNewWant');
+  }
+
+  private handleIncomingWant(want: Want): void {
+    const uri: string | undefined = want.uri;
+    if (typeof uri === 'string' && uri.trim().length > 0) {
+      AppStorage.setOrCreate('pendingIncomingUri', uri.trim());
+      const prev: Object | undefined = AppStorage.get('incomingUriToken');
+      const nextToken: number = typeof prev === 'number' ? prev + 1 : 1;
+      AppStorage.setOrCreate('incomingUriToken', nextToken);
+      hilog.info(DOMAIN, TAG, 'Incoming Want URI captured');
+    }
   }
 
   onDestroy(): void {
@@ -54,10 +72,12 @@ export default class EntryAbility extends UIAbility {
   }
 
   onForeground(): void {
+    AppStorage.setOrCreate('isAppForeground', true);
     hilog.info(DOMAIN, TAG, 'Ability onForeground');
   }
 
   onBackground(): void {
+    AppStorage.setOrCreate('isAppForeground', false);
     hilog.info(DOMAIN, TAG, 'Ability onBackground');
   }
 
@@ -72,6 +92,7 @@ export default class EntryAbility extends UIAbility {
     const config: resourceManager.Configuration = this.context.resourceManager.getConfigurationSync();
     const colorMode: number = config.colorMode;
     const isDark: boolean = colorMode === resourceManager.ColorMode.DARK;
+    AppStorage.setOrCreate('darkMode', isDark);
     const bgColor: string = '#00000000';
     const contentColor: string = isDark ? '#E5E5E5' : '#182431';
     const sysBarProps: window.SystemBarProperties = {

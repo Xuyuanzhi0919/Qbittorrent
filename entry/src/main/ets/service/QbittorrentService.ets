@@ -7,6 +7,8 @@ import { TorrentPeer } from '../model/TorrentPeer';
 import { TorrentProperties } from '../model/TorrentProperties';
 import { TorrentPeersSync } from '../model/TorrentPeersSync';
 import { SyncMainData } from '../model/SyncMainData';
+import { RssFeed } from '../model/RssFeed';
+import { SearchPlugin, SearchResultsPage } from '../model/SearchResult';
 import { ApiResult } from '../model/ApiResult';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppConstants } from '../common/constants/AppConstants';
@@ -38,20 +40,39 @@ export class QbittorrentService {
     return this.connectionManager.getApi();
   }
 
-  async fetchTransferInfo(): Promise<TransferInfo | null> {
-    hilog.info(AppConstants.LOG_DOMAIN, AppConstants.LOG_TAG,
-      `QbittorrentService.fetchTransferInfo: isConnected=${this.connectionManager.isConnected}`);
+  async bootstrapAfterConnect(): Promise<void> {
+    this.resetSyncCache();
+    this.prevDownloadingHashes = [];
+    this.notifiedCompletedHashes = [];
     if (!this.connectionManager.isConnected) {
-      hilog.warn(AppConstants.LOG_DOMAIN, AppConstants.LOG_TAG, 'QbittorrentService.fetchTransferInfo: not connected, returning null');
+      return;
+    }
+    await this.fetchSyncedTorrentList();
+  }
+
+  private async executeWithAuthRetry<T>(action: () => Promise<ApiResult<T>>): Promise<ApiResult<T>> {
+    let result: ApiResult<T> = await action();
+    if (!result.success && (result.statusCode === 401 || result.statusCode === 403)) {
+      const reconnected: boolean = await this.connectionManager.autoReconnect();
+      if (reconnected) {
+        this.resetSyncCache();
+        result = await action();
+      }
+      if (!result.success && (result.statusCode === 401 || result.statusCode === 403)) {
+        AppStorage.setOrCreate('isConnected', false);
+      }
+    }
+    return result;
+  }
+
+  async fetchTransferInfo(): Promise<TransferInfo | null> {
+    if (!this.connectionManager.isConnected) {
       return null;
     }
-    hilog.info(AppConstants.LOG_DOMAIN, AppConstants.LOG_TAG, 'QbittorrentService.fetchTransferInfo: calling API...');
-    const result: ApiResult<TransferInfo> = await this.getApi().getTransferInfo();
-    hilog.info(AppConstants.LOG_DOMAIN, AppConstants.LOG_TAG,
-      `QbittorrentService.fetchTransferInfo: API result success=${result.success}, error=${result.error || 'none'}`);
+    const result: ApiResult<TransferInfo> = await this.executeWithAuthRetry<TransferInfo>(
+      () => this.getApi().getTransferInfo()
+    );
     if (result.success) {
-      hilog.info(AppConstants.LOG_DOMAIN, AppConstants.LOG_TAG,
-        `QbittorrentService.fetchTransferInfo: data dl_speed=${result.data?.dl_info_speed}, up_speed=${result.data?.up_info_speed}`);
       return result.data;
     }
     hilog.error(AppConstants.LOG_DOMAIN, AppConstants.LOG_TAG, `fetchTransferInfo failed: ${result.error}`);
@@ -64,7 +85,9 @@ export class QbittorrentService {
       this.resetSyncCache();
       return [];
     }
-    if (filter === undefined && hashes === undefined) {
+    const isUnfiltered: boolean = (filter === undefined || filter.length === 0) &&
+      (hashes === undefined || hashes.length === 0);
+    if (isUnfiltered) {
       const synced: TorrentInfo[] | null = await this.fetchSyncedTorrentList();
       if (synced !== null) {
         const sortedSynced: TorrentInfo[] = this.sortTorrents(synced, sort);
@@ -72,13 +95,17 @@ export class QbittorrentService {
         return sortedSynced;
       }
     }
-    const result: ApiResult<TorrentInfo[]> = await this.getApi().getTorrentList(filter, sort, undefined, hashes);
+    const normalizedFilter: string | undefined = filter !== undefined && filter.length > 0 ? filter : undefined;
+    const normalizedHashes: string | undefined = hashes !== undefined && hashes.length > 0 ? hashes : undefined;
+    const result: ApiResult<TorrentInfo[]> = await this.executeWithAuthRetry<TorrentInfo[]>(
+      () => this.getApi().getTorrentList(normalizedFilter, sort, undefined, normalizedHashes)
+    );
     if (result.success) {
       const torrents: TorrentInfo[] = result.data as TorrentInfo[];
-      if (filter === undefined && sort === undefined && hashes === undefined) {
+      if (isUnfiltered && sort === undefined) {
         this.rebuildSyncCache(torrents);
       }
-      if (hashes === undefined && filter === undefined) {
+      if (isUnfiltered) {
         this.checkAndNotifyCompletions(torrents);
       }
       return torrents;
@@ -92,7 +119,9 @@ export class QbittorrentService {
       this.resetSyncCache();
       return [];
     }
-    const result: ApiResult<SyncMainData> = await this.getApi().getMainData(this.mainDataRid);
+    const result: ApiResult<SyncMainData> = await this.executeWithAuthRetry<SyncMainData>(
+      () => this.getApi().getMainData(this.mainDataRid)
+    );
     if (!result.success || result.data === null) {
       hilog.warn(AppConstants.LOG_DOMAIN, AppConstants.LOG_TAG, `sync/maindata failed: ${result.error}`);
       return null;
@@ -100,11 +129,18 @@ export class QbittorrentService {
 
     const data: SyncMainData = result.data as SyncMainData;
     this.mainDataRid = data.rid;
-    if (data.server_state !== null) {
-      this.lastSyncedTransferInfo = data.server_state;
-    }
     if (data.full_update) {
       this.syncedTorrents = {};
+      this.lastSyncedTransferInfo = null;
+    }
+    if (data.server_state_patch !== null) {
+      if (this.lastSyncedTransferInfo === null) {
+        this.lastSyncedTransferInfo = TransferInfo.fromJson(data.server_state_patch);
+      } else {
+        this.lastSyncedTransferInfo.applyJson(data.server_state_patch);
+      }
+    } else if (data.server_state !== null) {
+      this.lastSyncedTransferInfo = TransferInfo.copyFrom(data.server_state);
     }
 
     const torrentHashes: string[] = Object.keys(data.torrents);
@@ -130,7 +166,7 @@ export class QbittorrentService {
   }
 
   getLastSyncedTransferInfo(): TransferInfo | null {
-    return this.lastSyncedTransferInfo;
+    return this.lastSyncedTransferInfo !== null ? TransferInfo.copyFrom(this.lastSyncedTransferInfo) : null;
   }
 
   private checkAndNotifyCompletions(torrents: TorrentInfo[]): void {
@@ -155,6 +191,9 @@ export class QbittorrentService {
       if (found !== undefined && found.isCompleted()) {
         this.publishCompletionNotification(found);
         this.notifiedCompletedHashes.push(hash);
+        if (this.notifiedCompletedHashes.length > 200) {
+          this.notifiedCompletedHashes.shift();
+        }
       }
     }
 
@@ -300,8 +339,39 @@ export class QbittorrentService {
     if (!this.connectionManager.isConnected) {
       return false;
     }
-    const result: ApiResult<string> = await this.getApi().setGlobalUploadLimit(limitBps);
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(
+      () => this.getApi().setGlobalUploadLimit(limitBps)
+    );
     return result.success;
+  }
+
+  async fetchSpeedLimitsMode(): Promise<boolean> {
+    if (!this.connectionManager.isConnected) {
+      return false;
+    }
+    const result: ApiResult<boolean> = await this.executeWithAuthRetry<boolean>(
+      () => this.getApi().getSpeedLimitsMode()
+    );
+    return result.success && result.data === true;
+  }
+
+  async toggleSpeedLimitsMode(): Promise<boolean> {
+    const result: ApiResult<string> = await this.toggleSpeedLimitsModeWithResult();
+    return result.success;
+  }
+
+  async toggleSpeedLimitsModeWithResult(): Promise<ApiResult<string>> {
+    if (!this.connectionManager.isConnected) {
+      return ApiResult.fail<string>('未连接到服务器');
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(
+      () => this.getApi().toggleSpeedLimitsMode()
+    );
+    if (!result.success) {
+      hilog.error(AppConstants.LOG_DOMAIN, AppConstants.LOG_TAG,
+        `toggleSpeedLimitsMode failed: status=${result.statusCode}, error=${result.error}`);
+    }
+    return result;
   }
 
   async setFilePriority(hash: string, fileId: number, priority: number): Promise<boolean> {
@@ -453,11 +523,155 @@ export class QbittorrentService {
     if (!this.connectionManager.isConnected) {
       return '';
     }
-    const result: ApiResult<string> = await this.getApi().getWebApiVersion();
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(() => this.getApi().getWebApiVersion());
     if (result.success) {
       return result.data as string;
     }
     return '';
+  }
+
+  async addTrackers(hash: string, urls: string[]): Promise<boolean> {
+    if (!this.connectionManager.isConnected) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(() => this.getApi().addTrackers(hash, urls));
+    return result.success;
+  }
+
+  async editTracker(hash: string, origUrl: string, newUrl: string): Promise<boolean> {
+    if (!this.connectionManager.isConnected) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(() => this.getApi().editTracker(hash, origUrl, newUrl));
+    return result.success;
+  }
+
+  async removeTrackers(hash: string, urls: string[]): Promise<boolean> {
+    if (!this.connectionManager.isConnected) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(() => this.getApi().removeTrackers(hash, urls));
+    return result.success;
+  }
+
+  async toggleSequentialDownload(hashes: string[]): Promise<boolean> {
+    if (!this.connectionManager.isConnected) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(() => this.getApi().toggleSequentialDownload(hashes));
+    return result.success;
+  }
+
+  async toggleFirstLastPiecePrio(hashes: string[]): Promise<boolean> {
+    if (!this.connectionManager.isConnected) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(() => this.getApi().toggleFirstLastPiecePrio(hashes));
+    return result.success;
+  }
+
+  async setForceStart(hashes: string[], value: boolean): Promise<boolean> {
+    if (!this.connectionManager.isConnected) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(() => this.getApi().setForceStart(hashes, value));
+    return result.success;
+  }
+
+  async setSuperSeeding(hashes: string[], value: boolean): Promise<boolean> {
+    if (!this.connectionManager.isConnected) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(() => this.getApi().setSuperSeeding(hashes, value));
+    return result.success;
+  }
+
+  async topPriority(hashes: string[]): Promise<boolean> {
+    if (!this.connectionManager.isConnected) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(() => this.getApi().topPriority(hashes));
+    return result.success;
+  }
+
+  async bottomPriority(hashes: string[]): Promise<boolean> {
+    if (!this.connectionManager.isConnected) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(() => this.getApi().bottomPriority(hashes));
+    return result.success;
+  }
+
+  async fetchRssFeeds(withData: boolean = true): Promise<RssFeed[]> {
+    if (!this.connectionManager.isConnected) {
+      return [];
+    }
+    const result: ApiResult<RssFeed[]> = await this.executeWithAuthRetry<RssFeed[]>(() => this.getApi().getRssFeeds(withData));
+    return result.success && result.data !== null ? result.data : [];
+  }
+
+  async addRssFeed(url: string, path: string = ''): Promise<boolean> {
+    if (!this.connectionManager.isConnected) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(() => this.getApi().addRssFeed(url, path));
+    return result.success;
+  }
+
+  async removeRssItem(path: string): Promise<boolean> {
+    if (!this.connectionManager.isConnected) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(() => this.getApi().removeRssItem(path));
+    return result.success;
+  }
+
+  async refreshRssItem(path: string): Promise<boolean> {
+    if (!this.connectionManager.isConnected) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(() => this.getApi().refreshRssItem(path));
+    return result.success;
+  }
+
+  async fetchSearchPlugins(): Promise<SearchPlugin[]> {
+    if (!this.connectionManager.isConnected) {
+      return [];
+    }
+    const result: ApiResult<SearchPlugin[]> = await this.executeWithAuthRetry<SearchPlugin[]>(() => this.getApi().getSearchPlugins());
+    return result.success && result.data !== null ? result.data : [];
+  }
+
+  async startSearch(pattern: string): Promise<number> {
+    if (!this.connectionManager.isConnected) {
+      return -1;
+    }
+    const result: ApiResult<number> = await this.executeWithAuthRetry<number>(() => this.getApi().startSearch(pattern));
+    return result.success && result.data !== null ? result.data : -1;
+  }
+
+  async fetchSearchResults(searchId: number, limit: number = 60, offset: number = 0): Promise<SearchResultsPage | null> {
+    if (!this.connectionManager.isConnected) {
+      return null;
+    }
+    const result: ApiResult<SearchResultsPage> = await this.executeWithAuthRetry<SearchResultsPage>(
+      () => this.getApi().getSearchResults(searchId, limit, offset)
+    );
+    return result.success ? result.data : null;
+  }
+
+  async stopSearch(searchId: number): Promise<void> {
+    if (!this.connectionManager.isConnected) {
+      return;
+    }
+    await this.executeWithAuthRetry<string>(() => this.getApi().stopSearch(searchId));
+  }
+
+  async deleteSearch(searchId: number): Promise<void> {
+    if (!this.connectionManager.isConnected) {
+      return;
+    }
+    await this.executeWithAuthRetry<string>(() => this.getApi().deleteSearch(searchId));
   }
 
   startPolling(intervalMs: number, callback: () => void): void {
@@ -528,7 +742,7 @@ export class QbittorrentService {
     return 0;
   }
 
-  private resetSyncCache(): void {
+  resetSyncCache(): void {
     this.mainDataRid = 0;
     this.syncedTorrents = {};
     this.lastSyncedTransferInfo = null;
