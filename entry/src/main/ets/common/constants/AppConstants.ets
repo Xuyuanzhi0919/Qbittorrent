@@ -9,7 +9,7 @@ export class AppConstants {
   static readonly SMART_POLLING_IDLE_MS: number = 6000;
   static readonly APP_LOCK_GRACE_MS: number = 30000;
   static readonly HTTP_TIMEOUT: number = 15000;
-  static readonly APP_VERSION: string = '1.4.0';
+  static readonly APP_VERSION: string = '1.5.0';
   static readonly FEEDBACK_EMAIL: string = 'xuyuanzhi0919@gmail.com';
 
   static resolveEffectivePollingMs(configuredMs: number, isActiveTransfer: boolean): number {
