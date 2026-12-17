@@ -12,6 +12,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppConstants } from '../common/constants/AppConstants';
 import { PreferencesStore } from '../store/PreferencesStore';
 import { AppLockService } from '../service/AppLockService';
+import { MediaServerService } from '../service/MediaServerService';
 import { DownloadTemplate } from '../model/DownloadTemplate';
 import { TorrentInfo } from '../model/TorrentInfo';
 import { curves, window } from '@kit.ArkUI';
@@ -149,6 +150,7 @@ struct Index {
   private async initApp(): Promise<void> {
     const savedInterval: number = await PreferencesStore.getInstance().loadPollingInterval();
     AppStorage.setOrCreate('pollingInterval', savedInterval);
+    MediaServerService.getInstance().ensureInitialized();
     const lockEnabled: boolean = await PreferencesStore.getInstance().loadAppLockEnabled();
     this.appLockEnabled = lockEnabled;
     if (lockEnabled) {

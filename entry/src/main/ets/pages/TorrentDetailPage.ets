@@ -1,9 +1,11 @@
 import { curves } from '@kit.ArkUI';
+import { common, Want } from '@kit.AbilityKit';
 import { hdsEffect } from '@kit.UIDesignKit';
 import { ProgressBar } from '../components/ProgressBar';
 import { TorrentBadge } from '../components/TorrentListItem';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { QbittorrentService } from '../service/QbittorrentService';
+import { MediaServerActionResult, MediaServerService } from '../service/MediaServerService';
 import { TorrentInfo } from '../model/TorrentInfo';
 import { TorrentFile } from '../model/TorrentFile';
 import { TorrentTracker } from '../model/TorrentTracker';
@@ -1091,6 +1093,64 @@ export struct TorrentDetailPage {
   @Builder
   overviewSection() {
     Column({ space: 12 }) {
+      if ((this.torrentInfo.isCompleted() || this.torrentInfo.progress >= 1) &&
+        (MediaServerService.getInstance().getConfig().isServerConfigured() ||
+          MediaServerService.getInstance().getConfig().hasPlayMapping())) {
+        Row({ space: 10 }) {
+          Column({ space: 2 }) {
+            Text('已完成 · 媒体库与观影联动')
+              .fontSize(13).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+            Text(MediaServerService.getInstance().getConfig().isServerConfigured()
+              ? `联动 ${MediaServerService.getInstance().getConfig().getServerTypeLabel()} 扫描入库或直接打开观看`
+              : '通过已配置的 WebDAV / SMB 映射直达播放')
+              .fontSize(11).fontColor($r('app.color.text_secondary'))
+          }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+
+          if (MediaServerService.getInstance().getConfig().isServerConfigured()) {
+            Text('扫描入库')
+              .fontSize(11).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
+              .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+              .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
+              .onClick(async () => {
+                TpHaptics.light();
+                const res: MediaServerActionResult = await MediaServerService.getInstance().triggerLibraryRefresh();
+                this.showActionMessage(res.message);
+              })
+          }
+
+          Text('去观影')
+            .fontSize(11).fontWeight(FontWeight.Bold).fontColor(Color.White)
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .backgroundColor($r('app.color.accent_color')).borderRadius(999)
+            .onClick(() => {
+              TpHaptics.light();
+              const watchUrl: string = MediaServerService.getInstance().buildWatchUrl(
+                this.getTorrentSavePath(),
+                this.torrentInfo.name
+              );
+              if (watchUrl.length === 0) {
+                this.showActionMessage('请先在「我的 → 媒体库联动」配置地址');
+                return;
+              }
+              try {
+                const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+                const want: Want = {
+                  action: 'ohos.want.action.viewData',
+                  uri: watchUrl
+                };
+                ctx.startAbility(want).catch(() => {
+                  this.showActionMessage('未找到可打开该协议的应用');
+                });
+              } catch (_e) {
+                this.showActionMessage('无法唤起外部播放器');
+              }
+            })
+        }
+        .width('100%').padding(14)
+        .backgroundColor($r('app.color.card_background')).borderRadius(20)
+        .border({ width: 1, color: $r('app.color.accent_color') })
+      }
+
       Column({ space: 10 }) {
         Text('传输概览').fontSize(14).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
         Row({ space: 8 }) {
