@@ -30,7 +30,6 @@ import { MediaDisplayUnit, ParsedMediaMeta, TmdbConfig } from '../main/ets/model
 import { MediaGroupAggregator, MediaTitleParser } from '../main/ets/common/utils/MediaTitleParser';
 import { PruneCandidate, PrunePolicy, PtAssetAnalyzer, PtSiteAsset } from '../main/ets/model/PtAssetModel';
 import { LiveDownloadService, LiveDownloadSnapshot } from '../main/ets/service/LiveDownloadService';
-import { MediaPathMapper, MediaServerConfig } from '../main/ets/model/MediaServerModel';
 
 export default function localUnitTest() {
   describe('FormatUtilsTests', () => {
@@ -772,29 +771,6 @@ export default function localUnitTest() {
       expect(snap!.activeCount).assertEqual(1);
       expect(snap!.progressPercent).assertEqual(64);
       expect(snap!.title).assertEqual('Dune Part Two');
-    });
-
-    it('maps NAS paths to WebDAV/SMB watch URLs and serializes MediaServerConfig', 0, () => {
-      const cfg: MediaServerConfig = new MediaServerConfig();
-      cfg.serverType = 'jellyfin';
-      cfg.serverUrl = 'http://192.168.1.10:8096/';
-      cfg.apiKey = 'secret_key_123';
-      cfg.nasRootPath = '/downloads/movies';
-      cfg.playBaseUrl = 'https://nas.home:5006/movies/';
-      expect(cfg.isServerConfigured()).assertTrue();
-      expect(cfg.getNormalizedServerUrl()).assertEqual('http://192.168.1.10:8096');
-
-      const restored: MediaServerConfig = MediaServerConfig.fromJson(cfg.toJson());
-      expect(restored.serverType).assertEqual('jellyfin');
-      expect(restored.getServerTypeLabel()).assertEqual('Jellyfin');
-
-      const mapped: string = MediaPathMapper.mapToPlayUrl(
-        '/downloads/movies/2026',
-        'Dune Part Two.mkv',
-        cfg.nasRootPath,
-        cfg.playBaseUrl
-      );
-      expect(mapped).assertEqual('https://nas.home:5006/movies/2026/Dune%20Part%20Two.mkv');
     });
   });
 }

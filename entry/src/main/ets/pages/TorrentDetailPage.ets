@@ -1,11 +1,9 @@
 import { curves } from '@kit.ArkUI';
-import { common, Want } from '@kit.AbilityKit';
 import { hdsEffect } from '@kit.UIDesignKit';
 import { ProgressBar } from '../components/ProgressBar';
 import { TorrentBadge } from '../components/TorrentListItem';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { QbittorrentService } from '../service/QbittorrentService';
-import { MediaServerActionResult, MediaServerService } from '../service/MediaServerService';
 import { TorrentInfo } from '../model/TorrentInfo';
 import { TorrentFile } from '../model/TorrentFile';
 import { TorrentTracker } from '../model/TorrentTracker';
@@ -705,6 +703,32 @@ export struct TorrentDetailPage {
     return '0.00';
   }
 
+  private async handleToggleStreamReadyMode(enable: boolean): Promise<void> {
+    const currentlyEnabled: boolean = this.torrentInfo.seq_dl && this.torrentInfo.f_l_piece_prio;
+    if (enable === currentlyEnabled || this.torrentHash.length === 0) {
+      return;
+    }
+    TpHaptics.light();
+    if (enable) {
+      if (!this.torrentInfo.seq_dl) {
+        await this.service.toggleSequentialDownload([this.torrentHash]);
+      }
+      if (!this.torrentInfo.f_l_piece_prio) {
+        await this.service.toggleFirstLastPiecePrio([this.torrentHash]);
+      }
+      this.showActionMessage('已开启边下边看（顺序下载 + 首尾分片优先）');
+    } else {
+      if (this.torrentInfo.seq_dl) {
+        await this.service.toggleSequentialDownload([this.torrentHash]);
+      }
+      if (this.torrentInfo.f_l_piece_prio) {
+        await this.service.toggleFirstLastPiecePrio([this.torrentHash]);
+      }
+      this.showActionMessage('已关闭边下边看模式');
+    }
+    await this.loadData(false);
+  }
+
   private getTrackerSummaryText(): string {
     if (this.trackers.length > 0) {
       return `Tracker ${this.trackers.length} 个活跃 · DHT 已接入`;
@@ -1093,62 +1117,34 @@ export struct TorrentDetailPage {
   @Builder
   overviewSection() {
     Column({ space: 12 }) {
-      if ((this.torrentInfo.isCompleted() || this.torrentInfo.progress >= 1) &&
-        (MediaServerService.getInstance().getConfig().isServerConfigured() ||
-          MediaServerService.getInstance().getConfig().hasPlayMapping())) {
+      if (!this.torrentInfo.isCompleted() && this.torrentInfo.progress < 1) {
         Row({ space: 10 }) {
           Column({ space: 2 }) {
-            Text('已完成 · 媒体库与观影联动')
+            Text('边下边看模式')
               .fontSize(13).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
-            Text(MediaServerService.getInstance().getConfig().isServerConfigured()
-              ? `联动 ${MediaServerService.getInstance().getConfig().getServerTypeLabel()} 扫描入库或直接打开观看`
-              : '通过已配置的 WebDAV / SMB 映射直达播放')
+            Text(this.torrentInfo.seq_dl && this.torrentInfo.f_l_piece_prio
+              ? '已开启顺序下载与首尾分片优先 · 外部播放器可直接观看'
+              : '开启顺序下载与首尾分片优先，方便外部播放器边下边看')
               .fontSize(11).fontColor($r('app.color.text_secondary'))
           }.alignItems(HorizontalAlign.Start).layoutWeight(1)
 
-          if (MediaServerService.getInstance().getConfig().isServerConfigured()) {
-            Text('扫描入库')
-              .fontSize(11).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
-              .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-              .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
-              .onClick(async () => {
-                TpHaptics.light();
-                const res: MediaServerActionResult = await MediaServerService.getInstance().triggerLibraryRefresh();
-                this.showActionMessage(res.message);
-              })
-          }
-
-          Text('去观影')
-            .fontSize(11).fontWeight(FontWeight.Bold).fontColor(Color.White)
-            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-            .backgroundColor($r('app.color.accent_color')).borderRadius(999)
-            .onClick(() => {
-              TpHaptics.light();
-              const watchUrl: string = MediaServerService.getInstance().buildWatchUrl(
-                this.getTorrentSavePath(),
-                this.torrentInfo.name
-              );
-              if (watchUrl.length === 0) {
-                this.showActionMessage('请先在「我的 → 媒体库联动」配置地址');
-                return;
-              }
-              try {
-                const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-                const want: Want = {
-                  action: 'ohos.want.action.viewData',
-                  uri: watchUrl
-                };
-                ctx.startAbility(want).catch(() => {
-                  this.showActionMessage('未找到可打开该协议的应用');
-                });
-              } catch (_e) {
-                this.showActionMessage('无法唤起外部播放器');
-              }
+          Toggle({
+            type: ToggleType.Switch,
+            isOn: this.torrentInfo.seq_dl && this.torrentInfo.f_l_piece_prio
+          })
+            .selectedColor($r('app.color.accent_color'))
+            .onChange((isOn: boolean) => {
+              this.handleToggleStreamReadyMode(isOn);
             })
         }
         .width('100%').padding(14)
         .backgroundColor($r('app.color.card_background')).borderRadius(20)
-        .border({ width: 1, color: $r('app.color.accent_color') })
+        .border({
+          width: 1,
+          color: this.torrentInfo.seq_dl && this.torrentInfo.f_l_piece_prio
+            ? $r('app.color.accent_color')
+            : $r('app.color.dashboard_border')
+        })
       }
 
       Column({ space: 10 }) {

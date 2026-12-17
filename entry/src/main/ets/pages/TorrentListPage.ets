@@ -29,6 +29,7 @@ export struct TorrentListPage {
   @StorageLink('pollingInterval') @Watch('onPollingContextChanged') pollingInterval: number = AppConstants.DEFAULT_POLLING_INTERVAL;
   @StorageLink('downloadTabScrollToTopToken') @Watch('onScrollToTopRequested') downloadTabScrollToTopToken: number = 0;
   @StorageLink('torrentListRefreshToken') @Watch('onRefreshRequested') torrentListRefreshToken: number = 0;
+  @StorageLink('tmdbConfigVersion') @Watch('onTmdbConfigChanged') tmdbConfigVersion: number = 0;
   private readonly filterTabs: string[] = ['全部', '下载中', '已暂停', '已完成'];
   private readonly sortLabels: string[] = ['按速率', '最近添加', '剩余时间', '按大小'];
   private readonly sortValues: string[] = ['dlspeed', 'added_on', 'eta', 'size'];
@@ -205,6 +206,11 @@ export struct TorrentListPage {
     AppStorage.setOrCreate('showRootTabBar', !anyOpen);
   }
 
+  private onTmdbConfigChanged(): void {
+    this.tmdbVersion += 1;
+    this.prefetchTmdbForVisible();
+  }
+
   private openManualPosterMatch(torrent: TorrentInfo): void {
     const parsed: ParsedMediaMeta = MediaTitleParser.parse(torrent.name);
     let key: string = parsed.getTmdbCacheKey();
@@ -213,6 +219,20 @@ export struct TorrentListPage {
     }
     this.manualMatchCacheKey = key;
     this.manualMatchQuery = parsed.cleanTitle.length > 0 ? parsed.cleanTitle : torrent.name;
+    this.manualMatchResults = [];
+    this.showManualMatchSheet = true;
+    this.runManualPosterSearch();
+  }
+
+  private openManualPosterMatchForUnit(unit: MediaDisplayUnit): void {
+    let key: string = unit.primaryMeta.getTmdbCacheKey();
+    if (key.length === 0 && unit.torrents.length > 0) {
+      key = `manual:${unit.torrents[0].hash}`;
+    }
+    this.manualMatchCacheKey = key;
+    this.manualMatchQuery = unit.primaryMeta.cleanTitle.length > 0
+      ? unit.primaryMeta.cleanTitle
+      : (unit.torrents.length > 0 ? unit.torrents[0].name : '');
     this.manualMatchResults = [];
     this.showManualMatchSheet = true;
     this.runManualPosterSearch();
@@ -1062,6 +1082,9 @@ export struct TorrentListPage {
                     },
                     onToggleGroupPause: (hashes: string[], shouldResume: boolean) => {
                       this.handleToggleGroupPause(hashes, shouldResume);
+                    },
+                    onManualMatchPoster: () => {
+                      this.openManualPosterMatchForUnit(unit);
                     }
                   })
                 }
@@ -2918,6 +2941,38 @@ export struct TorrentListPage {
             Column({ space: 8 }) {
               ForEach(this.manualMatchResults, (item: TmdbMetadata, idx?: number) => {
                 Row({ space: 10 }) {
+                  // Poster thumbnail preview (non-Douban renders direct URL; Douban downloads on select)
+                  Stack({ alignContent: Alignment.Center }) {
+                    if (item.source !== 'douban' && TmdbService.getInstance().buildPosterUrl(item).length > 0) {
+                      Image(TmdbService.getInstance().buildPosterUrl(item))
+                        .width('100%')
+                        .height('100%')
+                        .objectFit(ImageFit.Cover)
+                        .borderRadius(8)
+                    } else {
+                      Column({ space: 2 }) {
+                        Text(item.getSourceBadge())
+                          .fontSize(9)
+                          .fontWeight(FontWeight.Bold)
+                          .fontColor(Color.White)
+                        Text('选后加载')
+                          .fontSize(8)
+                          .fontColor('#CCFFFFFF')
+                      }
+                      .width('100%')
+                      .height('100%')
+                      .justifyContent(FlexAlign.Center)
+                      .alignItems(HorizontalAlign.Center)
+                      .linearGradient({ angle: 145, colors: [['#0F766E', 0], ['#0EA5E9', 1]] })
+                      .borderRadius(8)
+                    }
+                  }
+                  .width(40)
+                  .height(56)
+                  .borderRadius(8)
+                  .clip(true)
+                  .backgroundColor($r('app.color.dashboard_surface_soft'))
+
                   Column({ space: 3 }) {
                     Row({ space: 6 }) {
                       Text(item.getSourceBadge())

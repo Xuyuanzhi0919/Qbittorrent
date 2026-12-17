@@ -25,7 +25,6 @@ import { AppConstants } from '../common/constants/AppConstants';
 import { notificationManager } from '@kit.NotificationKit';
 import { WidgetDataHelper } from '../widget/WidgetDataHelper';
 import { LiveDownloadService } from './LiveDownloadService';
-import { MediaServerService } from './MediaServerService';
 
 export class TorrentFilter {
   static readonly ALL: string = 'all';
@@ -242,7 +241,6 @@ export class QbittorrentService {
     } catch (err) {
       hilog.warn(AppConstants.LOG_DOMAIN, AppConstants.LOG_TAG, `Notification failed: ${JSON.stringify(err)}`);
     }
-    MediaServerService.getInstance().triggerAutoRefreshIfEnabled();
   }
 
   async fetchTorrent(hash: string): Promise<TorrentInfo | null> {
