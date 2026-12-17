@@ -30,14 +30,44 @@ export default class EntryAbility extends UIAbility {
   }
 
   private handleIncomingWant(want: Want): void {
-    const uri: string | undefined = want.uri;
-    if (typeof uri === 'string' && uri.trim().length > 0) {
-      AppStorage.setOrCreate('pendingIncomingUri', uri.trim());
+    let incomingUri: string = '';
+    if (typeof want.uri === 'string' && want.uri.trim().length > 0) {
+      incomingUri = want.uri.trim();
+    } else if (want.parameters !== undefined) {
+      const candidates: Object[] = [
+        want.parameters['text'] as Object,
+        want.parameters['ohos.want.param.text'] as Object,
+        want.parameters['ability.params.text'] as Object
+      ];
+      for (let i: number = 0; i < candidates.length; i++) {
+        if (typeof candidates[i] === 'string') {
+          const extracted: string = this.extractTorrentLinkFromSharedText(candidates[i] as string);
+          if (extracted.length > 0) {
+            incomingUri = extracted;
+            break;
+          }
+        }
+      }
+    }
+
+    if (incomingUri.length > 0) {
+      AppStorage.setOrCreate('pendingIncomingUri', incomingUri);
       const prev: Object | undefined = AppStorage.get('incomingUriToken');
       const nextToken: number = typeof prev === 'number' ? prev + 1 : 1;
       AppStorage.setOrCreate('incomingUriToken', nextToken);
       hilog.info(DOMAIN, TAG, 'Incoming Want URI captured');
     }
+
+    if (want.parameters !== undefined && typeof want.parameters['widgetQuickAction'] === 'string') {
+      const quickAct: string = (want.parameters['widgetQuickAction'] as string).trim();
+      if (quickAct.length > 0) {
+        AppStorage.setOrCreate('pendingWidgetQuickAction', quickAct);
+        const prevQ: Object | undefined = AppStorage.get('widgetQuickActionToken');
+        const nextQ: number = typeof prevQ === 'number' ? prevQ + 1 : 1;
+        AppStorage.setOrCreate('widgetQuickActionToken', nextQ);
+      }
+    }
+
     if (want.parameters !== undefined && typeof want.parameters['targetPage'] === 'string') {
       const targetPage: string = (want.parameters['targetPage'] as string).trim();
       if (targetPage.length > 0) {
@@ -47,6 +77,22 @@ export default class EntryAbility extends UIAbility {
         AppStorage.setOrCreate('widgetNavToken', nextW);
       }
     }
+  }
+
+  private extractTorrentLinkFromSharedText(raw: string): string {
+    const trimmed: string = raw.trim();
+    if (trimmed.length === 0) {
+      return '';
+    }
+    const magnetMatch: RegExpMatchArray | null = trimmed.match(/magnet:\?[^\s"'<>]+/i);
+    if (magnetMatch !== null) {
+      return magnetMatch[0];
+    }
+    const httpTorrentMatch: RegExpMatchArray | null = trimmed.match(/https?:\/\/[^\s"'<>]+\.torrent(?:\?[^\s"'<>]*)?/i);
+    if (httpTorrentMatch !== null) {
+      return httpTorrentMatch[0];
+    }
+    return '';
   }
 
   onDestroy(): void {
