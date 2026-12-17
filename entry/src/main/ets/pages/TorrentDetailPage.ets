@@ -13,17 +13,34 @@ import { TorrentPeersSync } from '../model/TorrentPeersSync';
 import { FormatUtils } from '../common/utils/FormatUtils';
 import { AppConstants } from '../common/constants/AppConstants';
 import { AppService } from './Index';
-import { FloatingBottomSheet, CenterAlertDialog, TpAuroraBackdrop, TpTopBar, TpEmptyCard, TpHaptics } from '../ui';
+import {
+  FloatingBottomSheet,
+  CenterAlertDialog,
+  TpAuroraBackdrop,
+  TpTopBar,
+  TpEmptyCard,
+  TpGlassCard,
+  TpPieceHeatmap,
+  TpSegmentedControl,
+  TpChartMath,
+  TpHaptics
+} from '../ui';
 
 @Component
 export struct TorrentDetailPage {
   private service: QbittorrentService = AppService.getService();
   @StorageLink('isAppForeground') @Watch('onPollingConfigChanged') isAppForeground: boolean = true;
   @StorageLink('pollingInterval') @Watch('onPollingConfigChanged') pollingInterval: number = AppConstants.DEFAULT_POLLING_INTERVAL;
+  @StorageLink('rootTabBarReserveHeight') rootTabBarReserveHeight: number = 0;
   @StorageProp('topAvoidHeight') topAvoidHeight: number = 48;
-  @Prop torrentHash: string = '';
+  @Prop @Watch('onTorrentHashChanged') torrentHash: string = '';
+  @Prop isEmbeddedPane: boolean = false;
+  onDeleted: () => void = () => {};
   @State torrentInfo: TorrentInfo = new TorrentInfo();
   @State files: TorrentFile[] = [];
+  @State pieceStates: number[] = [];
+  @State fileFilterMode: number = 0; // 0 = 全部, 1 = 仅视频, 2 = 仅字幕
+  @State isBatchUpdatingFiles: boolean = false;
   @State trackers: TorrentTracker[] = [];
   @State peers: TorrentPeer[] = [];
   @State properties: TorrentProperties = new TorrentProperties();
@@ -32,25 +49,25 @@ export struct TorrentDetailPage {
   @State isLoading: boolean = false;
   @State isPullRefreshing: boolean = false;
   @State actionMessage: string = '';
-  @State pendingDeleteMode: string = '';
+  @State @Watch('onEmbeddedModalChanged') pendingDeleteMode: string = '';
   @State isActionPending: boolean = false;
-  @State pendingFilePriorityIndex: number = -1;
-  @State showSpeedLimitSheet: boolean = false;
+  @State @Watch('onEmbeddedModalChanged') pendingFilePriorityIndex: number = -1;
+  @State @Watch('onEmbeddedModalChanged') showSpeedLimitSheet: boolean = false;
   @State speedLimitDlInput: string = '';
   @State speedLimitUlInput: string = '';
   @State isSettingSpeedLimit: boolean = false;
-  @State showRenameSheet: boolean = false;
+  @State @Watch('onEmbeddedModalChanged') showRenameSheet: boolean = false;
   @State renameInput: string = '';
   @State isRenaming: boolean = false;
-  @State showLocationSheet: boolean = false;
+  @State @Watch('onEmbeddedModalChanged') showLocationSheet: boolean = false;
   @State locationInput: string = '';
   @State isMovingLocation: boolean = false;
-  @State showAddTrackerSheet: boolean = false;
+  @State @Watch('onEmbeddedModalChanged') showAddTrackerSheet: boolean = false;
   @State newTrackerUrlsInput: string = '';
   @State isSavingTracker: boolean = false;
-  @State editingTrackerOrigUrl: string = '';
+  @State @Watch('onEmbeddedModalChanged') editingTrackerOrigUrl: string = '';
   @State editingTrackerNewUrl: string = '';
-  @State showShareLimitSheet: boolean = false;
+  @State @Watch('onEmbeddedModalChanged') showShareLimitSheet: boolean = false;
   @State shareRatioInput: string = '';
   @State shareTimeInput: string = '';
   @State isSavingShareLimit: boolean = false;
@@ -81,6 +98,30 @@ export struct TorrentDetailPage {
     this.ambientBreath = true;
   }
 
+  private onEmbeddedModalChanged(): void {
+    if (!this.isEmbeddedPane) {
+      return;
+    }
+    const anyModalOpen: boolean = this.pendingDeleteMode.length > 0 || this.pendingFilePriorityIndex >= 0 ||
+      this.showSpeedLimitSheet || this.showRenameSheet || this.showLocationSheet ||
+      this.showAddTrackerSheet || this.editingTrackerOrigUrl.length > 0 || this.showShareLimitSheet;
+    AppStorage.setOrCreate('showRootTabBar', !anyModalOpen);
+  }
+
+  private onTorrentHashChanged(): void {
+    if (this.torrentHash.length === 0) {
+      return;
+    }
+    this.torrentInfo = new TorrentInfo();
+    this.files = [];
+    this.pieceStates = [];
+    this.trackers = [];
+    this.peers = [];
+    this.peerRid = 0;
+    this.fileFilterMode = 0;
+    this.loadData(true, false);
+  }
+
   private triggerHaptic(_effectId: string = 'haptic.effect.soft'): void {
     TpHaptics.light();
   }
@@ -90,6 +131,9 @@ export struct TorrentDetailPage {
     if (this.actionMessageTimer !== -1) {
       clearTimeout(this.actionMessageTimer);
       this.actionMessageTimer = -1;
+    }
+    if (this.isEmbeddedPane) {
+      AppStorage.setOrCreate('showRootTabBar', true);
     }
   }
 
@@ -150,6 +194,12 @@ export struct TorrentDetailPage {
         this.properties = properties;
       }
 
+      if (this.selectedTab === 0 || this.pieceStates.length === 0) {
+        const fetchedPieces: number[] = await this.service.fetchTorrentPieceStates(this.torrentHash);
+        if (fetchedPieces.length > 0) {
+          this.pieceStates = fetchedPieces;
+        }
+      }
       if (this.selectedTab === 3 || this.trackers.length === 0) {
         this.trackers = await this.service.fetchTorrentTrackers(this.torrentHash);
       }
@@ -452,6 +502,70 @@ export struct TorrentDetailPage {
     }
   }
 
+  private getFilteredFiles(): TorrentFile[] {
+    if (this.fileFilterMode === 1) {
+      return this.files.filter((f: TorrentFile) => TpChartMath.isVideoFile(f.name));
+    }
+    if (this.fileFilterMode === 2) {
+      return this.files.filter((f: TorrentFile) => TpChartMath.isSubtitleFile(f.name));
+    }
+    return this.files;
+  }
+
+  private async handleBatchFilePriority(mode: string): Promise<void> {
+    if (this.isBatchUpdatingFiles || this.files.length === 0) {
+      return;
+    }
+    this.triggerHaptic('haptic.effect.soft');
+    this.isBatchUpdatingFiles = true;
+    try {
+      const targetFiles: TorrentFile[] = this.getFilteredFiles();
+      if (mode === 'only_video') {
+        const videoIds: number[] = [];
+        const nonVideoIds: number[] = [];
+        for (const f of this.files) {
+          if (TpChartMath.isVideoFile(f.name) || TpChartMath.isSubtitleFile(f.name)) {
+            videoIds.push(f.index);
+          } else {
+            nonVideoIds.push(f.index);
+          }
+        }
+        if (videoIds.length === 0) {
+          this.showActionMessage('未检测到视频或字幕文件');
+          return;
+        }
+        const ok1: boolean = await this.service.setFilesPriority(this.torrentHash, videoIds, 1);
+        const ok2: boolean = nonVideoIds.length > 0
+          ? await this.service.setFilesPriority(this.torrentHash, nonVideoIds, 0)
+          : true;
+        if (ok1 && ok2) {
+          this.files = await this.service.fetchTorrentFiles(this.torrentHash);
+          this.showActionMessage(`已设为仅下载 ${videoIds.length} 个视频/字幕文件`);
+        } else {
+          this.showActionMessage('批量设置部分失败');
+        }
+        return;
+      }
+
+      const ids: number[] = targetFiles.map((f: TorrentFile) => f.index);
+      if (ids.length === 0) {
+        this.showActionMessage('当前筛选下没有文件');
+        return;
+      }
+      const priority: number = mode === 'high' ? 6 : (mode === 'skip' ? 0 : 1);
+      const ok: boolean = await this.service.setFilesPriority(this.torrentHash, ids, priority);
+      if (ok) {
+        this.files = await this.service.fetchTorrentFiles(this.torrentHash);
+        const label: string = priority === 6 ? '高优先级' : (priority === 0 ? '不下载' : '正常下载');
+        this.showActionMessage(`已将 ${ids.length} 个文件设为${label}`);
+      } else {
+        this.showActionMessage('批量设置失败');
+      }
+    } finally {
+      this.isBatchUpdatingFiles = false;
+    }
+  }
+
   private openSpeedLimitSheet(): void {
     const dlKbs: number = this.torrentInfo.dl_limit > 0 ? Math.round(this.torrentInfo.dl_limit / 1024) : 0;
     const ulKbs: number = this.torrentInfo.ul_limit > 0 ? Math.round(this.torrentInfo.ul_limit / 1024) : 0;
@@ -484,7 +598,11 @@ export struct TorrentDetailPage {
       const success = await this.service.deleteTorrents([this.torrentHash], deleteFiles);
       if (success) {
         this.notifyTorrentListRefresh();
-        this.pathStack.pop();
+        if (this.isEmbeddedPane) {
+          this.onDeleted();
+        } else {
+          this.pathStack.pop();
+        }
         return;
       }
       this.showActionMessage(deleteFiles ? '删除任务和文件失败' : '删除失败');
@@ -674,93 +792,107 @@ export struct TorrentDetailPage {
     return `${dlText}  ${ulText}`;
   }
 
-  build() {
-    NavDestination() {
-      Stack({ alignContent: Alignment.Bottom }) {
+  @Builder
+  private detailContent() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      if (!this.isEmbeddedPane) {
         TpAuroraBackdrop()
+      }
 
-        Column({ space: 12 }) {
-          if (this.actionMessage.length > 0) {
-            this.actionBanner()
-          }
-          this.headerSection()
-          this.heroSection()
-          this.segmentSection()
+      Column({ space: 12 }) {
+        if (this.actionMessage.length > 0) {
+          this.actionBanner()
+        }
+        this.headerSection()
+        this.heroSection()
+        this.segmentSection()
 
-          Refresh({ refreshing: $$this.isPullRefreshing }) {
-            Scroll(this.contentScroller) {
-              Column({ space: 0 }) {
-                if (this.selectedTab === 0) {
-                  this.overviewSection()
-                } else if (this.selectedTab === 1) {
-                  this.filesSection()
-                } else if (this.selectedTab === 2) {
-                  this.peersSection()
-                } else {
-                  this.trackersSection()
-                }
-                Blank()
-                  .height(114)
+        Refresh({ refreshing: $$this.isPullRefreshing }) {
+          Scroll(this.contentScroller) {
+            Column({ space: 0 }) {
+              if (this.selectedTab === 0) {
+                this.overviewSection()
+              } else if (this.selectedTab === 1) {
+                this.filesSection()
+              } else if (this.selectedTab === 2) {
+                this.peersSection()
+              } else {
+                this.trackersSection()
               }
-              .width('100%')
+              Blank()
+                .height(this.isEmbeddedPane ? this.rootTabBarReserveHeight + 24 : 114)
             }
-            .align(Alignment.Top).scrollBar(BarState.Off)
-            .edgeEffect(EdgeEffect.Spring)
             .width('100%')
           }
-          .onRefreshing(() => {
-            this.loadData(false, true);
-          })
+          .align(Alignment.Top).scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
           .width('100%')
-          .layoutWeight(1)
         }
+        .onRefreshing(() => {
+          this.loadData(false, true);
+        })
         .width('100%')
-        .height('100%')
-        .padding({ left: 16, right: 16, top: this.topAvoidHeight + 10, bottom: 0 })
-        .opacity(this.contentOpacity)
-        .translate({ y: this.contentOffsetY })
-        .blur(this.pendingDeleteMode.length > 0 || this.pendingFilePriorityIndex >= 0 ||
-          this.showSpeedLimitSheet || this.showRenameSheet || this.showLocationSheet ||
-          this.showAddTrackerSheet || this.editingTrackerOrigUrl.length > 0 || this.showShareLimitSheet ? 16 : 0)
-        .animation({ duration: 220, curve: Curve.EaseOut })
-
-        this.bottomActionBar()
-
-        if (this.pendingDeleteMode.length > 0) {
-          this.deleteConfirmDialog()
-        }
-        if (this.pendingFilePriorityIndex >= 0) {
-          this.filePrioritySheet()
-        }
-        if (this.showSpeedLimitSheet) {
-          this.speedLimitSheet()
-        }
-        if (this.showRenameSheet) {
-          this.renameSheet()
-        }
-        if (this.showLocationSheet) {
-          this.locationSheet()
-        }
-        if (this.showAddTrackerSheet) {
-          this.addTrackerSheet()
-        }
-        if (this.editingTrackerOrigUrl.length > 0) {
-          this.editTrackerSheet()
-        }
-        if (this.showShareLimitSheet) {
-          this.shareLimitSheet()
-        }
+        .layoutWeight(1)
       }
       .width('100%')
       .height('100%')
-      .backgroundColor($r('app.color.page_background'))
+      .constraintSize({ maxWidth: this.isEmbeddedPane ? undefined : 960 })
+      .padding({ left: 16, right: 16, top: this.topAvoidHeight + 10, bottom: 0 })
+      .opacity(this.contentOpacity)
+      .translate({ y: this.contentOffsetY })
+      .blur(this.pendingDeleteMode.length > 0 || this.pendingFilePriorityIndex >= 0 ||
+        this.showSpeedLimitSheet || this.showRenameSheet || this.showLocationSheet ||
+        this.showAddTrackerSheet || this.editingTrackerOrigUrl.length > 0 || this.showShareLimitSheet ? 16 : 0)
+      .animation({ duration: 220, curve: Curve.EaseOut })
+
+      if (!this.isEmbeddedPane) {
+        this.bottomActionBar()
+      }
+
+      if (this.pendingDeleteMode.length > 0) {
+        this.deleteConfirmDialog()
+      }
+      if (this.pendingFilePriorityIndex >= 0) {
+        this.filePrioritySheet()
+      }
+      if (this.showSpeedLimitSheet) {
+        this.speedLimitSheet()
+      }
+      if (this.showRenameSheet) {
+        this.renameSheet()
+      }
+      if (this.showLocationSheet) {
+        this.locationSheet()
+      }
+      if (this.showAddTrackerSheet) {
+        this.addTrackerSheet()
+      }
+      if (this.editingTrackerOrigUrl.length > 0) {
+        this.editTrackerSheet()
+      }
+      if (this.showShareLimitSheet) {
+        this.shareLimitSheet()
+      }
     }
-    .hideTitleBar(true)
-    .backgroundColor($r('app.color.page_background'))
-    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
-    .onReady((context: NavDestinationContext) => {
-      this.pathStack = context.pathStack;
-    })
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.isEmbeddedPane ? Color.Transparent : $r('app.color.page_background'))
+  }
+
+  build() {
+    if (this.isEmbeddedPane) {
+      this.detailContent()
+    } else {
+      NavDestination() {
+        this.detailContent()
+      }
+      .hideTitleBar(true)
+      .backgroundColor($r('app.color.page_background'))
+      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
+      .onReady((context: NavDestinationContext) => {
+        this.pathStack = context.pathStack;
+      })
+    }
   }
 
   @Builder
@@ -795,21 +927,62 @@ export struct TorrentDetailPage {
   headerSection() {
     TpTopBar({
       title: '任务详情',
+      showBack: !this.isEmbeddedPane,
       onBack: () => {
         this.pathStack.pop();
       }
     }) {
-      Row({ space: 5 }) {
-        Image($r('app.media.tp_announce')).width(13).height(13)
-        Text('汇报').fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
+      Row({ space: 6 }) {
+        if (this.isEmbeddedPane) {
+          Row({ space: 4 }) {
+            SymbolGlyph(this.torrentInfo.isPaused() ? $r('sys.symbol.play_fill') : $r('sys.symbol.pause_fill'))
+              .fontSize(12)
+              .fontColor([Color.White])
+            Text(this.torrentInfo.isPaused() ? '恢复' : '暂停')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+          }
+          .height(30).padding({ left: 12, right: 12 }).borderRadius(99)
+          .backgroundColor($r('app.color.accent_color'))
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+          .onClick(() => {
+            this.triggerHaptic('haptic.effect.soft');
+            this.handlePrimaryAction();
+          })
+        }
+
+        Row({ space: 5 }) {
+          Image($r('app.media.tp_announce')).width(13).height(13)
+          Text('汇报').fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
+        }
+        .height(30).padding({ left: 12, right: 12 }).borderRadius(99)
+        .backgroundColor($r('app.color.dashboard_surface_info'))
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+        .onClick(() => {
+          this.triggerHaptic('haptic.effect.soft');
+          this.handleReannounce();
+        })
+
+        if (this.isEmbeddedPane) {
+          Row({ space: 4 }) {
+            SymbolGlyph($r('sys.symbol.trash'))
+              .fontSize(12)
+              .fontColor([$r('app.color.error_color')])
+            Text('删除')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.error_color'))
+          }
+          .height(30).padding({ left: 10, right: 11 }).borderRadius(99)
+          .backgroundColor($r('app.color.dashboard_surface_danger'))
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+          .onClick(() => {
+            this.triggerHaptic('haptic.effect.soft');
+            this.requestDelete();
+          })
+        }
       }
-      .height(30).padding({ left: 12, right: 12 }).borderRadius(99)
-      .backgroundColor($r('app.color.dashboard_surface_info'))
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-      .onClick(() => {
-        this.triggerHaptic('haptic.effect.soft');
-        this.handleReannounce();
-      })
     }
   }
 
@@ -929,6 +1102,12 @@ export struct TorrentDetailPage {
       .width('100%').alignItems(HorizontalAlign.Start).padding(16)
       .backgroundColor($r('app.color.card_background')).borderRadius(20)
       .border({ width: 1, color: $r('app.color.dashboard_border') })
+
+      if (this.pieceStates.length > 0) {
+        TpGlassCard({ cardPadding: 14, contentSpace: 8 }) {
+          TpPieceHeatmap({ pieceStates: this.pieceStates, barHeight: 14 })
+        }
+      }
 
       Column({ space: 8 }) {
         Text('存储与来源').fontSize(14).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
@@ -1121,11 +1300,60 @@ export struct TorrentDetailPage {
 
   @Builder
   filesSection() {
-    Column({ space: 8 }) {
+    Column({ space: 10 }) {
       if (this.files.length === 0) {
         this.emptyStateCard('暂无文件信息')
       } else {
-        ForEach(this.files, (file: TorrentFile, index?: number) => {
+        TpSegmentedControl({
+          items: ['全部', '仅视频', '仅字幕'],
+          selectedIndex: this.fileFilterMode,
+          controlHeight: 36,
+          fontSize: 12,
+          onSelect: (idx: number) => {
+            this.fileFilterMode = idx;
+          }
+        })
+
+        Scroll() {
+          Row({ space: 8 }) {
+            Text(this.isBatchUpdatingFiles ? '处理中…' : '仅下视频+字幕')
+              .fontSize(11).fontWeight(FontWeight.Bold).fontColor($r('app.color.tab_active_fg'))
+              .padding({ left: 11, right: 11, top: 6, bottom: 6 })
+              .backgroundColor($r('app.color.accent_color')).borderRadius(999)
+              .enabled(!this.isBatchUpdatingFiles)
+              .onClick(() => { this.handleBatchFilePriority('only_video'); })
+
+            Text('当前全选下载')
+              .fontSize(11).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
+              .padding({ left: 11, right: 11, top: 6, bottom: 6 })
+              .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
+              .enabled(!this.isBatchUpdatingFiles)
+              .onClick(() => { this.handleBatchFilePriority('normal'); })
+
+            Text('当前全部高优')
+              .fontSize(11).fontWeight(FontWeight.Medium).fontColor($r('app.color.success_color'))
+              .padding({ left: 11, right: 11, top: 6, bottom: 6 })
+              .backgroundColor($r('app.color.dashboard_surface_success')).borderRadius(999)
+              .enabled(!this.isBatchUpdatingFiles)
+              .onClick(() => { this.handleBatchFilePriority('high'); })
+
+            Text('当前全部跳过')
+              .fontSize(11).fontWeight(FontWeight.Medium).fontColor($r('app.color.error_color'))
+              .padding({ left: 11, right: 11, top: 6, bottom: 6 })
+              .backgroundColor($r('app.color.dashboard_surface_danger')).borderRadius(999)
+              .enabled(!this.isBatchUpdatingFiles)
+              .onClick(() => { this.handleBatchFilePriority('skip'); })
+          }
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .align(Alignment.Start)
+        .width('100%')
+
+        if (this.getFilteredFiles().length === 0) {
+          this.emptyStateCard('当前筛选下没有匹配文件')
+        } else {
+          ForEach(this.getFilteredFiles(), (file: TorrentFile, index?: number) => {
           Column({ space: 8 }) {
             Row({ space: 8 }) {
               SymbolGlyph($r('sys.symbol.doc'))
@@ -1192,6 +1420,7 @@ export struct TorrentDetailPage {
           })
           .borderRadius(20)
         }, (file: TorrentFile, index?: number) => this.getFileRenderKey(file, index ?? 0))
+        }
       }
     }
     .width('100%')
@@ -1855,6 +2084,7 @@ export struct TorrentDetailPage {
       })
     }
     .width('calc(100% - 32vp)')
+    .constraintSize({ maxWidth: 520 })
     .padding({ left: 6, right: 6, top: 6, bottom: 6 })
     .margin({ bottom: 22 })
     .borderRadius(28)

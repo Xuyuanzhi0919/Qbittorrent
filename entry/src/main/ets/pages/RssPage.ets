@@ -15,6 +15,7 @@ import {
   FloatingBottomSheet,
   CenterAlertDialog,
   TpAuroraBackdrop,
+  TpBreakpoint,
   TpTopBar,
   TpSegmentedControl,
   TpFloatingBackTop,
@@ -29,6 +30,7 @@ import {
 export struct RssPage {
   private service: QbittorrentService = AppService.getService();
   @StorageProp('topAvoidHeight') topAvoidHeight: number = 48;
+  @StorageProp('windowBreakpoint') windowBreakpoint: string = TpBreakpoint.SM;
   @State activeTab: number = 0; // 0 = 订阅源, 1 = 自动下载规则
   @State feeds: RssFeed[] = [];
   @State rules: RssRule[] = [];
@@ -937,6 +939,7 @@ export struct RssPage {
         }
         .width('100%')
         .height('100%')
+        .constraintSize({ maxWidth: 1240 })
         .padding({ left: 16, right: 16, top: this.topAvoidHeight + 10 })
         .blur(this.hasAnyModalOpen() ? 16 : 0)
         .animation({ duration: 220, curve: Curve.EaseOut })
@@ -993,6 +996,7 @@ export struct RssPage {
               })
           }
           .width('92%')
+          .constraintSize({ maxWidth: 480 })
           .padding({ left: 10, right: 10, top: 8, bottom: 8 })
           .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, {
             colorMode: ThemeColorMode.SYSTEM,
@@ -1125,8 +1129,172 @@ export struct RssPage {
   }
 
   @Builder
+  private wideFeedSidebar() {
+    List({ space: 8 }) {
+      ForEach(this.feeds, (feed: RssFeed, idx?: number) => {
+        ListItem() {
+          Row({ space: 8 }) {
+            if (feed.hasError) {
+              Row().width(7).height(7).borderRadius(3.5).backgroundColor($r('app.color.error_color'))
+            } else {
+              Row().width(7).height(7).borderRadius(3.5)
+                .backgroundColor(this.selectedFeedIndex === (idx ?? 0) ? $r('app.color.tab_active_fg') : $r('app.color.accent_color'))
+            }
+            Column({ space: 2 }) {
+              Text(feed.name)
+                .fontSize(13)
+                .fontWeight(this.selectedFeedIndex === (idx ?? 0) ? FontWeight.Bold : FontWeight.Medium)
+                .fontColor(this.selectedFeedIndex === (idx ?? 0) ? $r('app.color.tab_active_fg') : $r('app.color.text_primary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(`${feed.articles.length} 条更新`)
+                .fontSize(11)
+                .fontColor(this.selectedFeedIndex === (idx ?? 0) ? '#CCFFFFFF' : $r('app.color.text_secondary'))
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            if (this.selectedFeedIndex === (idx ?? 0)) {
+              Row() {
+                SymbolGlyph($r('sys.symbol.xmark'))
+                  .fontSize(10)
+                  .fontColor([$r('app.color.tab_active_fg')])
+              }
+              .width(22)
+              .height(22)
+              .borderRadius(11)
+              .justifyContent(FlexAlign.Center)
+              .alignItems(VerticalAlign.Center)
+              .backgroundColor('#33FFFFFF')
+              .onClick(() => {
+                this.triggerHaptic();
+                this.pendingDeleteFeed = feed;
+              })
+            }
+          }
+          .width('100%')
+          .padding({ left: 12, right: 10, top: 10, bottom: 10 })
+          .backgroundColor(this.selectedFeedIndex === (idx ?? 0) ? $r('app.color.accent_color') : $r('app.color.card_background'))
+          .border({
+            width: 1,
+            color: this.selectedFeedIndex === (idx ?? 0) ? $r('app.color.accent_color') : $r('app.color.dashboard_border')
+          })
+          .borderRadius(16)
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.97 })
+          .bindContextMenu(this.feedContextMenu(feed), ResponseType.LongPress)
+          .onClick(() => {
+            this.triggerHaptic('haptic.effect.soft');
+            this.exitMultiSelect();
+            this.selectedFeedIndex = idx ?? 0;
+          })
+        }
+      }, (feed: RssFeed) => `side_${feed.path}_${feed.articles.length}_${feed.hasError}`)
+    }
+    .width('30%')
+    .constraintSize({ minWidth: 230, maxWidth: 310 })
+    .height('100%')
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
+    .padding({ right: 12 })
+  }
+
+  @Builder
   private feedsTabContent() {
-    List({ space: 10, scroller: this.feedListScroller }) {
+    if (TpBreakpoint.isWide(this.windowBreakpoint) && this.feeds.length > 0 && !this.isLoading) {
+      Row({ space: 0 }) {
+        this.wideFeedSidebar()
+
+        Column({ space: 10 }) {
+          if (this.getCurrentFeed() !== null && (this.getCurrentFeed() as RssFeed).articles.length > 0) {
+            Row({ space: 8 }) {
+              Row({ space: 6 }) {
+                SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                  .fontSize(14).fontColor([$r('app.color.text_hint')])
+                TextInput({
+                  placeholder: `在 ${(this.getCurrentFeed() as RssFeed).articles.length} 条更新中筛选…`,
+                  text: this.articleSearchQuery
+                })
+                  .layoutWeight(1).height(36).fontSize(12)
+                  .fontColor($r('app.color.text_primary')).placeholderColor($r('app.color.text_hint'))
+                  .backgroundColor(Color.Transparent).padding({ left: 0, right: 0 })
+                  .onChange((v: string) => { this.articleSearchQuery = v; })
+                if (this.articleSearchQuery.trim().length > 0 || this.onlyUnpushedFilter) {
+                  Text(`${this.getFilteredArticles().length}/${(this.getCurrentFeed() as RssFeed).articles.length}`)
+                    .fontSize(10).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
+                }
+              }
+              .layoutWeight(1).height(38).padding({ left: 12, right: 10 })
+              .backgroundColor($r('app.color.card_background'))
+              .border({ width: 1, color: $r('app.color.dashboard_border') })
+              .borderRadius(999)
+
+              Text(this.onlyUnpushedFilter ? '仅未推 ✓' : '仅未推')
+                .fontSize(12).fontWeight(this.onlyUnpushedFilter ? FontWeight.Bold : FontWeight.Medium)
+                .fontColor(this.onlyUnpushedFilter ? $r('app.color.tab_active_fg') : $r('app.color.text_secondary'))
+                .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+                .backgroundColor(this.onlyUnpushedFilter ? $r('app.color.accent_color') : $r('app.color.card_background'))
+                .border({ width: 1, color: this.onlyUnpushedFilter ? $r('app.color.accent_color') : $r('app.color.dashboard_border') })
+                .borderRadius(999)
+                .onClick(() => {
+                  this.triggerHaptic();
+                  this.onlyUnpushedFilter = !this.onlyUnpushedFilter;
+                })
+            }
+            .width('100%')
+          }
+
+          List({ space: 10, scroller: this.feedListScroller }) {
+            if (this.getCurrentFeed() !== null && (this.getCurrentFeed() as RssFeed).articles.length > 0 && this.getFilteredArticles().length === 0) {
+              ListItem() {
+                TpEmptyCard({
+                  icon: $r('sys.symbol.magnifyingglass'),
+                  title: '没有符合筛选条件的条目',
+                  subtitle: '尝试清空关键词或取消「仅未推」筛选',
+                  actionLabel: '清空筛选',
+                  onAction: () => {
+                    this.articleSearchQuery = '';
+                    this.onlyUnpushedFilter = false;
+                  }
+                })
+              }
+            } else {
+              ForEach(this.getFilteredArticles(), (article: RssArticle, idx?: number) => {
+                ListItem() {
+                  this.articleCardItem(article, RssArticle.parseTitle(article.title))
+                }
+                .swipeAction({
+                  end: this.multiSelectMode ? undefined : {
+                    builder: () => {
+                      this.articleSwipeActions(article);
+                    }
+                  }
+                })
+              }, (article: RssArticle, idx?: number) => `${idx ?? 0}_${article.id}_${article.title}`)
+
+              ListItem() {
+                Row().height(this.multiSelectMode ? 88 : 36)
+              }
+            }
+          }
+          .lanes(this.windowBreakpoint === TpBreakpoint.LG && this.getFilteredArticles().length > 0 ? 2 : 1, 12)
+          .width('100%')
+          .layoutWeight(1)
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
+          .onScrollIndex((start: number) => {
+            const shouldShow: boolean = start >= 3;
+            if (this.showBackToTop !== shouldShow) {
+              this.showBackToTop = shouldShow;
+            }
+          })
+        }
+        .layoutWeight(1)
+        .height('100%')
+      }
+      .width('100%')
+      .layoutWeight(1)
+    } else {
+      List({ space: 10, scroller: this.feedListScroller }) {
       // Feed pills row scrolls naturally with the list so reading area is maximized
       if (this.feeds.length > 0) {
         ListItem() {
@@ -1342,6 +1510,7 @@ export struct RssPage {
         this.showBackToTop = shouldShow;
       }
     })
+    }
   }
 
   @Builder
@@ -1630,6 +1799,7 @@ export struct RssPage {
         }
       }
     }
+    .lanes(this.rules.length > 0 && TpBreakpoint.isWide(this.windowBreakpoint) ? 2 : 1, 12)
     .width('100%')
     .layoutWeight(1)
     .scrollBar(BarState.Off)

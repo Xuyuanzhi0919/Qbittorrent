@@ -14,8 +14,7 @@ import { PreferencesStore } from '../store/PreferencesStore';
 import { AppLockService } from '../service/AppLockService';
 import { curves, window } from '@kit.ArkUI';
 import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
-import { vibrator } from '@kit.SensorServiceKit';
-import { BusinessError } from '@kit.BasicServicesKit';
+import { TpBreakpoint, TpHaptics } from '../ui';
 
 // 全局服务实例
 export class AppService {
@@ -67,6 +66,8 @@ struct Index {
   @StorageLink('widgetNavToken') @Watch('onWidgetNavReceived') widgetNavToken: number = 0;
   @StorageLink('foregroundResumeToken') @Watch('onForegroundResumed') foregroundResumeToken: number = 0;
   @StorageLink('appLockEnabled') appLockEnabled: boolean = false;
+  @StorageProp('windowBreakpoint') @Watch('onBreakpointChanged') windowBreakpoint: string = TpBreakpoint.SM;
+  @StorageProp('topAvoidHeight') topAvoidHeight: number = 48;
   @State isAppLocked: boolean = false;
   @State isAuthenticatingLock: boolean = false;
   @State isLoading: boolean = true;
@@ -89,6 +90,12 @@ struct Index {
     AppStorage.setOrCreate('lastBackgroundTime', 0);
     AppStorage.setOrCreate('foregroundResumeToken', 0);
     AppStorage.setOrCreate('appLockEnabled', false);
+    if (AppStorage.get('windowBreakpoint') === undefined) {
+      AppStorage.setOrCreate('windowBreakpoint', TpBreakpoint.SM);
+    }
+    if (AppStorage.get('windowWidthVp') === undefined) {
+      AppStorage.setOrCreate('windowWidthVp', 360);
+    }
     AppService.setNavPathStack(this.navPathStack);
     this.getBottomAvoidArea();
     this.initApp();
@@ -115,7 +122,15 @@ struct Index {
       this.bottomAvoidHeight = 28;
       AppStorage.setOrCreate('topAvoidHeight', 48);
     }
-    AppStorage.setOrCreate('rootTabBarReserveHeight', Math.max(18, this.bottomAvoidHeight) + 60);
+    this.syncRootTabReserveHeight();
+  }
+
+  private onBreakpointChanged(): void {
+    this.syncRootTabReserveHeight();
+  }
+
+  private syncRootTabReserveHeight(): void {
+    AppStorage.setOrCreate('rootTabBarReserveHeight', Math.max(18, this.bottomAvoidHeight) + 64);
   }
 
   private async initApp(): Promise<void> {
@@ -208,16 +223,7 @@ struct Index {
   }
 
   private triggerTabHaptic(): void {
-    try {
-      vibrator.startVibration(
-        { type: 'preset', effectId: 'haptic.effect.soft', count: 1 },
-        { usage: 'touch' }
-      ).catch((_err: BusinessError) => {
-        // Ignore on unsupported hardware
-      });
-    } catch (_err) {
-      // Ignore
-    }
+    TpHaptics.light();
   }
 
   private buildTabBarStyle(icon: Resource, title: string): BottomTabBarStyle {
@@ -290,8 +296,9 @@ struct Index {
         .animationDuration(0)
         .barHeight(this.showRootTabBar ? 56 : 0)
         .barFloatingStyle({
+          barWidth: { smallWidth: 236, mediumWidth: 312, largeWidth: 376 },
           barBottomMargin: Math.max(18, this.bottomAvoidHeight),
-          adaptToHandedness: true,
+          adaptToHandedness: false,
           systemMaterialEffect: {
             materialType: hdsMaterial.MaterialType.IMMERSIVE,
             materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE

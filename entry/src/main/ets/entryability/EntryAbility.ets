@@ -1,7 +1,8 @@
 import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { window } from '@kit.ArkUI';
+import { display, window } from '@kit.ArkUI';
 import { PreferencesStore } from '../store/PreferencesStore';
+import { TpBreakpoint } from '../ui/utils/TpBreakpoint';
 import { resourceManager } from '@kit.LocalizationKit';
 import { notificationManager } from '@kit.NotificationKit';
 
@@ -70,6 +71,7 @@ export default class EntryAbility extends UIAbility {
         return;
       }
       hilog.info(DOMAIN, TAG, 'Succeeded in loading content.');
+      this.registerBreakpointListener();
       notificationManager.requestEnableNotification(this.context).catch((e: Error) => {
         hilog.warn(DOMAIN, TAG, 'requestEnableNotification failed: %{public}s', e.message);
       });
@@ -77,7 +79,73 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageDestroy(): void {
+    if (this.mainWindow !== null) {
+      try {
+        this.mainWindow.off('windowSizeChange');
+      } catch (_err) {
+        // Ignore unregister failure
+      }
+      this.mainWindow = null;
+    }
     hilog.info(DOMAIN, TAG, 'Ability onWindowStageDestroy');
+  }
+
+  private registerBreakpointListener(): void {
+    if (this.mainWindow === null) {
+      AppStorage.setOrCreate('windowWidthVp', 360);
+      AppStorage.setOrCreate('windowHeightVp', 780);
+      AppStorage.setOrCreate('windowBreakpoint', TpBreakpoint.SM);
+      return;
+    }
+    try {
+      const props: window.WindowProperties = this.mainWindow.getWindowProperties();
+      this.updateWindowBreakpoint(props.windowRect.width, props.windowRect.height);
+      this.mainWindow.on('windowSizeChange', (size: window.Size) => {
+        this.updateWindowBreakpoint(size.width, size.height);
+      });
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'registerBreakpointListener failed: %{public}s', JSON.stringify(err));
+      AppStorage.setOrCreate('windowWidthVp', 360);
+      AppStorage.setOrCreate('windowHeightVp', 780);
+      AppStorage.setOrCreate('windowBreakpoint', TpBreakpoint.SM);
+    }
+  }
+
+  private updateWindowBreakpoint(widthPx: number, heightPx: number): void {
+    let widthVp: number = 360;
+    let heightVp: number = 780;
+    let bp: string = TpBreakpoint.SM;
+    try {
+      if (this.mainWindow !== null) {
+        const uiContext: UIContext = this.mainWindow.getUIContext();
+        widthVp = widthPx > 0 ? Math.round(uiContext.px2vp(widthPx)) : 360;
+        heightVp = heightPx > 0 ? Math.round(uiContext.px2vp(heightPx)) : 780;
+        const sysBp: WidthBreakpoint = uiContext.getWindowWidthBreakpoint();
+        if (sysBp === WidthBreakpoint.WIDTH_MD) {
+          bp = TpBreakpoint.MD;
+        } else if (sysBp === WidthBreakpoint.WIDTH_LG || sysBp === WidthBreakpoint.WIDTH_XL) {
+          bp = TpBreakpoint.LG;
+        } else {
+          bp = TpBreakpoint.SM;
+        }
+      }
+    } catch (_err) {
+      let density: number = 3;
+      try {
+        const d: display.Display = display.getDefaultDisplaySync();
+        if (d.densityPixels > 0) {
+          density = d.densityPixels;
+        }
+      } catch (_e) {
+        density = 3;
+      }
+      widthVp = widthPx > 0 ? Math.round(widthPx / density) : 360;
+      heightVp = heightPx > 0 ? Math.round(heightPx / density) : 780;
+      bp = TpBreakpoint.resolve(widthVp);
+    }
+    AppStorage.setOrCreate('windowWidthVp', widthVp);
+    AppStorage.setOrCreate('windowHeightVp', heightVp);
+    AppStorage.setOrCreate('windowBreakpoint', bp);
   }
 
   onForeground(): void {

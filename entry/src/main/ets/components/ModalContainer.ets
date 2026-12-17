@@ -38,6 +38,7 @@ export struct FloatingBottomSheet {
         this.content()
       }
       .width('95%')
+      .constraintSize({ maxWidth: 520 })
       .padding({
         left: 20,
         right: 20,

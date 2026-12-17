@@ -17,6 +17,9 @@ import { AppConstants } from '../main/ets/common/constants/AppConstants';
 import { AppLockService } from '../main/ets/service/AppLockService';
 import { HttpClient } from '../main/ets/network/HttpClient';
 import { TpLayoutMath, TpRadius } from '../main/ets/ui/tokens/TpTokens';
+import { TpChartMath, PieceSummary } from '../main/ets/ui/utils/TpChartMath';
+import { TpBreakpoint } from '../main/ets/ui/utils/TpBreakpoint';
+import { ServerLogEntry, PeerLogEntry, ServerLogType } from '../main/ets/model/ServerLogEntry';
 
 export default function localUnitTest() {
   describe('FormatUtilsTests', () => {
@@ -386,6 +389,81 @@ export default function localUnitTest() {
       expect(TpLayoutMath.computeSegmentItemWidth(0, 3, 4)).assertEqual(0);
       expect(TpLayoutMath.computeSegmentOffset(308, 3, 2, 4)).assertEqual(200);
       expect(TpLayoutMath.computeSegmentOffset(308, 3, 9, 4)).assertEqual(200);
+    });
+
+    it('parses server logs, computes speed peaks, buckets piece states and classifies media files', 0, () => {
+      // ServerLogEntry & PeerLogEntry
+      const warnLog: ServerLogEntry = ServerLogEntry.fromJson({
+        'id': 42,
+        'message': 'Tracker announce timed out',
+        'timestamp': 1765872000000,
+        'type': ServerLogType.WARNING
+      });
+      expect(warnLog.getLevelLabel()).assertEqual('警告');
+      expect(warnLog.isWarningOrCritical()).assertTrue();
+      expect(warnLog.getFormattedTime().length > 0).assertTrue();
+
+      const peerLog: PeerLogEntry = PeerLogEntry.fromJson({
+        'id': 7,
+        'ip': '192.168.1.99',
+        'timestamp': 1765872000,
+        'blocked': true,
+        'reason': 'IP filter'
+      });
+      expect(peerLog.ip).assertEqual('192.168.1.99');
+      expect(peerLog.blocked).assertTrue();
+
+      // Speed trend sampling & peak
+      let hist: number[] = [];
+      for (let i: number = 1; i <= 60; i++) {
+        hist = TpChartMath.appendSample(hist, i * 1024, 48);
+      }
+      expect(hist.length).assertEqual(48);
+      expect(TpChartMath.computePeak(hist)).assertEqual(60 * 1024);
+
+      // Piece heatmap down-sampling & summary
+      const pieces: number[] = [2, 2, 2, 1, 0, 0, 2, 2];
+      const buckets: number[] = TpChartMath.bucketPieceStates(pieces, 4);
+      expect(buckets.length).assertEqual(4);
+      expect(buckets[0]).assertEqual(2);
+      expect(buckets[1]).assertEqual(1);
+      expect(buckets[2]).assertEqual(0);
+      expect(buckets[3]).assertEqual(2);
+
+      const summary: PieceSummary = TpChartMath.summarizePieces(pieces);
+      expect(summary.total).assertEqual(8);
+      expect(summary.downloaded).assertEqual(5);
+      expect(summary.downloading).assertEqual(1);
+      expect(summary.missing).assertEqual(2);
+      expect(summary.getCompletionPercent()).assertEqual(63);
+
+      // Video & subtitle classification
+      expect(TpChartMath.isVideoFile('Movie.2026.2160p.MKV')).assertTrue();
+      expect(TpChartMath.isVideoFile('readme.txt')).assertFalse();
+      expect(TpChartMath.isSubtitleFile('Episode01.chs.ass')).assertTrue();
+      expect(TpChartMath.isSubtitleFile('cover.jpg')).assertFalse();
+    });
+
+    it('resolves responsive window breakpoints and layout predicates accurately', 0, () => {
+      expect(TpBreakpoint.resolve(0)).assertEqual('sm');
+      expect(TpBreakpoint.resolve(360)).assertEqual('sm');
+      expect(TpBreakpoint.resolve(599)).assertEqual('sm');
+      expect(TpBreakpoint.resolve(600)).assertEqual('md');
+      expect(TpBreakpoint.resolve(839)).assertEqual('md');
+      expect(TpBreakpoint.resolve(840)).assertEqual('lg');
+      expect(TpBreakpoint.resolve(1280)).assertEqual('lg');
+
+      expect(TpBreakpoint.isWide('sm')).assertFalse();
+      expect(TpBreakpoint.isWide('md')).assertTrue();
+      expect(TpBreakpoint.isWide('lg')).assertTrue();
+
+      expect(TpBreakpoint.isTabletRail('sm')).assertFalse();
+      expect(TpBreakpoint.isTabletRail('md')).assertTrue();
+      expect(TpBreakpoint.isTabletRail('lg')).assertTrue();
+
+      expect(TpBreakpoint.resolveGridColumns('sm', 1, 2, 4)).assertEqual(1);
+      expect(TpBreakpoint.resolveGridColumns('md', 1, 2, 4)).assertEqual(2);
+      expect(TpBreakpoint.resolveGridColumns('lg', 1, 2, 4)).assertEqual(4);
     });
   });
 }

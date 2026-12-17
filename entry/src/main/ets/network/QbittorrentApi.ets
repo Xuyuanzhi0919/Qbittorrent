@@ -13,6 +13,7 @@ import { RssFeed } from '../model/RssFeed';
 import { RssRule } from '../model/RssRule';
 import { SearchPlugin, SearchResultItem, SearchResultsPage } from '../model/SearchResult';
 import { ServerPreferences } from '../model/ServerPreferences';
+import { ServerLogEntry, PeerLogEntry } from '../model/ServerLogEntry';
 import { Logger } from '../common/utils/Logger';
 
 export class QbittorrentApi {
@@ -856,6 +857,93 @@ export class QbittorrentApi {
       return ApiResult.ok<string>('服务端配置已更新');
     }
     return result;
+  }
+
+  async getTorrentPieceStates(hash: string): Promise<ApiResult<number[]>> {
+    const query: string = `${QbiApiPaths.TORRENT_PIECE_STATES}?hash=${encodeURIComponent(hash)}`;
+    const result: ApiResult<string> = await this.client.get(query);
+    if (!result.success || !result.data) {
+      return ApiResult.fail<number[]>(result.error || '获取分片状态失败', result.statusCode);
+    }
+    try {
+      const parsed: Object = JSON.parse(result.data) as Object;
+      const states: number[] = [];
+      if (Array.isArray(parsed)) {
+        const list: Object[] = parsed as Object[];
+        for (const item of list) {
+          if (typeof item === 'number') {
+            states.push(item);
+          }
+        }
+      }
+      return ApiResult.ok<number[]>(states);
+    } catch (_e) {
+      return ApiResult.fail<number[]>('解析分片状态失败');
+    }
+  }
+
+  async setFilesPriority(hash: string, fileIds: number[], priority: number): Promise<ApiResult<string>> {
+    if (fileIds.length === 0) {
+      return ApiResult.ok<string>('');
+    }
+    const params: Record<string, string> = {
+      'hash': hash,
+      'id': fileIds.map((id: number) => id.toString()).join('|'),
+      'priority': priority.toString(),
+    };
+    return await this.client.post(QbiApiPaths.TORRENT_FILE_PRIO, params);
+  }
+
+  async getMainLog(
+    normal: boolean = true,
+    info: boolean = true,
+    warning: boolean = true,
+    critical: boolean = true,
+    lastKnownId: number = -1
+  ): Promise<ApiResult<ServerLogEntry[]>> {
+    const query: string = `${QbiApiPaths.LOG_MAIN}?normal=${normal ? 'true' : 'false'}&info=${info ? 'true' : 'false'}&warning=${warning ? 'true' : 'false'}&critical=${critical ? 'true' : 'false'}&last_known_id=${lastKnownId}`;
+    const result: ApiResult<string> = await this.client.get(query);
+    if (!result.success || !result.data) {
+      return ApiResult.fail<ServerLogEntry[]>(result.error || '获取服务端日志失败', result.statusCode);
+    }
+    try {
+      const parsed: Object = JSON.parse(result.data) as Object;
+      const entries: ServerLogEntry[] = [];
+      if (Array.isArray(parsed)) {
+        const arr: Object[] = parsed as Object[];
+        for (const item of arr) {
+          if (item && typeof item === 'object') {
+            entries.push(ServerLogEntry.fromJson(item as Record<string, Object>));
+          }
+        }
+      }
+      return ApiResult.ok<ServerLogEntry[]>(entries);
+    } catch (_e) {
+      return ApiResult.fail<ServerLogEntry[]>('解析服务端日志失败');
+    }
+  }
+
+  async getPeerLog(lastKnownId: number = -1): Promise<ApiResult<PeerLogEntry[]>> {
+    const query: string = `${QbiApiPaths.LOG_PEERS}?last_known_id=${lastKnownId}`;
+    const result: ApiResult<string> = await this.client.get(query);
+    if (!result.success || !result.data) {
+      return ApiResult.fail<PeerLogEntry[]>(result.error || '获取封禁 Peer 日志失败', result.statusCode);
+    }
+    try {
+      const parsed: Object = JSON.parse(result.data) as Object;
+      const entries: PeerLogEntry[] = [];
+      if (Array.isArray(parsed)) {
+        const arr: Object[] = parsed as Object[];
+        for (const item of arr) {
+          if (item && typeof item === 'object') {
+            entries.push(PeerLogEntry.fromJson(item as Record<string, Object>));
+          }
+        }
+      }
+      return ApiResult.ok<PeerLogEntry[]>(entries);
+    } catch (_e) {
+      return ApiResult.fail<PeerLogEntry[]>('解析封禁 Peer 日志失败');
+    }
   }
 
   private async getPausePath(): Promise<string> {

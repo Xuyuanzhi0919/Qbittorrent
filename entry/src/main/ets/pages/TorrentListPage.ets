@@ -6,13 +6,16 @@ import { TorrentInfo } from '../model/TorrentInfo';
 import { TorrentListItem } from '../components/TorrentListItem';
 import { AppConstants } from '../common/constants/AppConstants';
 import { AppService } from './Index';
-import { FloatingBottomSheet, TpAuroraBackdrop, TpHaptics } from '../ui';
+import { TorrentDetailPage } from './TorrentDetailPage';
+import { FloatingBottomSheet, TpAuroraBackdrop, TpBreakpoint, TpEmptyCard, TpHaptics } from '../ui';
 
 @Component
 export struct TorrentListPage {
   private service: QbittorrentService = AppService.getService();
   private contentScroller: Scroller = new Scroller();
   @StorageProp('darkMode') darkMode: boolean = false;
+  @StorageProp('windowBreakpoint') @Watch('onBreakpointChanged') windowBreakpoint: string = TpBreakpoint.SM;
+  @StorageProp('topAvoidHeight') topAvoidHeight: number = 48;
   @StorageLink('rootTabBarReserveHeight') rootTabBarReserveHeight: number = 0;
   @StorageLink('currentTabIndex') @Watch('onPollingContextChanged') currentTabIndex: number = 0;
   @StorageLink('isAppForeground') @Watch('onPollingContextChanged') isAppForeground: boolean = true;
@@ -24,6 +27,7 @@ export struct TorrentListPage {
   private readonly sortValues: string[] = ['dlspeed', 'added_on', 'eta', 'size'];
 
   @Provide('liveTorrents') torrents: TorrentInfo[] = [];
+  @State activeDetailHash: string = '';
   @State selectedTab: number = 0;
   @State currentSort: string = 'dlspeed';
   @State searchQuery: string = '';
@@ -105,7 +109,36 @@ export struct TorrentListPage {
     this.refreshData(false);
   }
 
+  private onBreakpointChanged(): void {
+    if (TpBreakpoint.isWide(this.windowBreakpoint)) {
+      this.headerVisible = true;
+      this.syncActiveDetailHash();
+    }
+  }
+
+  private syncActiveDetailHash(): void {
+    if (!TpBreakpoint.isWide(this.windowBreakpoint)) {
+      return;
+    }
+    const visible: TorrentInfo[] = this.getVisibleTorrents();
+    if (visible.length === 0) {
+      this.activeDetailHash = '';
+      return;
+    }
+    const exists: boolean = this.activeDetailHash.length > 0 &&
+      visible.some((t: TorrentInfo) => t.hash === this.activeDetailHash);
+    if (!exists) {
+      this.activeDetailHash = visible[0].hash;
+    }
+  }
+
   private updateHeaderVisibility(): void {
+    if (TpBreakpoint.isWide(this.windowBreakpoint)) {
+      if (!this.headerVisible) {
+        this.headerVisible = true;
+      }
+      return;
+    }
     const offsetY: number = this.contentScroller.currentOffset().yOffset;
     if (this.headerVisible && offsetY > this.hideHeaderThreshold) {
       this.headerVisible = false;
@@ -174,6 +207,7 @@ export struct TorrentListPage {
     try {
       this.torrents = await this.service.fetchTorrentList();
       this.trimSelection();
+      this.syncActiveDetailHash();
     } finally {
       const shouldRefreshAgain: boolean = this.hasQueuedRefresh;
       const nextRefreshFromPull: boolean = this.queuedRefreshFromPull;
@@ -729,13 +763,17 @@ export struct TorrentListPage {
   }
 
   private openTorrent(hash: string): void {
+    if (TpBreakpoint.isWide(this.windowBreakpoint)) {
+      this.triggerHaptic();
+      this.activeDetailHash = hash;
+      return;
+    }
     AppService.pushPage('TorrentDetail', hash);
   }
 
-  build() {
+  @Builder
+  private listMasterPane() {
     Stack() {
-      TpAuroraBackdrop()
-
       Column({ space: 0 }) {
         Column() {
           Column({ space: 12 }) {
@@ -757,7 +795,7 @@ export struct TorrentListPage {
             }
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 56, bottom: 12 })
+          .padding({ left: 16, right: 16, top: this.topAvoidHeight + 10, bottom: 12 })
         }
         .width('100%')
         .visibility(this.headerVisible ? Visibility.Visible : Visibility.None)
@@ -768,23 +806,24 @@ export struct TorrentListPage {
           curve: Curve.Friction
         })
 
-        Refresh({ refreshing: $$this.isPullRefreshing }) {
-          List({ space: 12, scroller: this.contentScroller }) {
-            if (this.torrents.length === 0 && !this.isLoading) {
+      Refresh({ refreshing: $$this.isPullRefreshing }) {
+        List({ space: 12, scroller: this.contentScroller }) {
+          if (this.torrents.length === 0 && !this.isLoading) {
+            ListItem() {
+              this.emptyQueueSection()
+            }
+          } else if (this.getVisibleTorrents().length === 0 && !this.isLoading) {
+            ListItem() {
+              this.emptyResultSection()
+            }
+          } else if (this.isLoading && this.torrents.length === 0) {
+            ListItem() {
+              this.loadingQueueSection()
+            }
+          } else {
+            ForEach(this.getVisibleTorrents(), (torrent: TorrentInfo) => {
               ListItem() {
-                this.emptyQueueSection()
-              }
-            } else if (this.getVisibleTorrents().length === 0 && !this.isLoading) {
-              ListItem() {
-                this.emptyResultSection()
-              }
-            } else if (this.isLoading && this.torrents.length === 0) {
-              ListItem() {
-                this.loadingQueueSection()
-              }
-            } else {
-              ForEach(this.getVisibleTorrents(), (torrent: TorrentInfo) => {
-                ListItem() {
+                Column() {
                   TorrentListItem({
                     torrent: torrent,
                     onItemClick: (hash: string) => {
@@ -803,53 +842,54 @@ export struct TorrentListPage {
                     }
                   })
                 }
-                .swipeAction({
-                  end: {
-                    builder: () => {
-                      this.swipeActionButtons(torrent);
-                    }
-                  }
+                .borderRadius(20)
+                .border({
+                  width: TpBreakpoint.isWide(this.windowBreakpoint) && this.activeDetailHash === torrent.hash ? 1.5 : 0,
+                  color: $r('app.color.accent_color')
                 })
-                .transition(
-                  TransitionEffect.asymmetric(
-                    TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut })
-                      .combine(TransitionEffect.translate({ y: 14 }))
-                      .combine(TransitionEffect.scale({ x: 0.97, y: 0.97 })),
-                    TransitionEffect.OPACITY.animation({ duration: 160, curve: Curve.EaseIn })
-                      .combine(TransitionEffect.scale({ x: 0.96, y: 0.96 }))
-                  )
+              }
+              .swipeAction({
+                end: {
+                  builder: () => {
+                    this.swipeActionButtons(torrent);
+                  }
+                }
+              })
+              .transition(
+                TransitionEffect.asymmetric(
+                  TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut })
+                    .combine(TransitionEffect.translate({ y: 14 }))
+                    .combine(TransitionEffect.scale({ x: 0.97, y: 0.97 })),
+                  TransitionEffect.OPACITY.animation({ duration: 160, curve: Curve.EaseIn })
+                    .combine(TransitionEffect.scale({ x: 0.96, y: 0.96 }))
                 )
-              }, (torrent: TorrentInfo) => this.getTorrentRenderKey(torrent))
-            }
-
-            ListItem() {
-              Row().width('100%').height(this.rootTabBarReserveHeight + 16)
-            }
+              )
+            }, (torrent: TorrentInfo) => this.getTorrentRenderKey(torrent))
           }
-          .scrollBar(BarState.Off)
-          .edgeEffect(EdgeEffect.Spring)
-          .padding({ left: 16, right: 16, top: 0, bottom: 0 })
-          .onDidScroll((_scrollOffset: number, _scrollState: ScrollState) => {
-            this.updateHeaderVisibility();
-          })
-          .width('100%')
-          .layoutWeight(1)
-          .backgroundColor(Color.Transparent)
+
+          ListItem() {
+            Row().width('100%').height(this.rootTabBarReserveHeight + 16)
+          }
         }
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+        .padding({ left: 16, right: 16, top: 0, bottom: 0 })
+        .onDidScroll((_scrollOffset: number, _scrollState: ScrollState) => {
+          this.updateHeaderVisibility();
+        })
         .width('100%')
         .layoutWeight(1)
         .backgroundColor(Color.Transparent)
-        .onRefreshing(() => {
-          this.refreshData(true);
-        })
       }
       .width('100%')
-      .height('100%')
-      .opacity(this.contentOpacity)
-      .translate({ y: this.contentOffsetY })
-      .blur(this.showBulkActionSheet || this.showCategoryMgmtSheet || this.showSetCategorySheet ||
-        this.showTagMgmtSheet || this.showSetTagSheet || this.showShareLimitSheet ? 16 : 0)
-      .animation({ duration: 220, curve: Curve.EaseOut })
+      .layoutWeight(1)
+      .backgroundColor(Color.Transparent)
+      .onRefreshing(() => {
+        this.refreshData(true);
+      })
+    }
+    .width('100%')
+    .height('100%')
 
       Column() {
         Blank()
@@ -892,6 +932,76 @@ export struct TorrentListPage {
       .alignItems(HorizontalAlign.End)
       .justifyContent(FlexAlign.End)
       .hitTestBehavior(HitTestMode.Transparent)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  build() {
+    Stack() {
+      TpAuroraBackdrop()
+
+      if (TpBreakpoint.isWide(this.windowBreakpoint)) {
+        Row({ space: 0 }) {
+          Column() {
+            this.listMasterPane()
+          }
+          .width('42%')
+          .constraintSize({ minWidth: 300, maxWidth: 440 })
+          .height('100%')
+          .border({ width: { right: 1 }, color: $r('app.color.dashboard_border') })
+
+          Column() {
+            if (this.activeDetailHash.length > 0) {
+              TorrentDetailPage({
+                torrentHash: this.activeDetailHash,
+                isEmbeddedPane: true,
+                onDeleted: () => {
+                  this.activeDetailHash = '';
+                  this.refreshData(false);
+                }
+              })
+            } else {
+              Column() {
+                TpEmptyCard({
+                  icon: $r('sys.symbol.doc_text'),
+                  title: '选择左侧任务查看详情',
+                  subtitle: '折叠屏 / 平板双栏模式已开启，点击任务即可实时查看分片热力带、文件优先级与 Tracker 状态',
+                  actionLabel: '+ 添加新种子',
+                  onAction: () => {
+                    AppService.pushPage('AddTorrent');
+                  }
+                })
+              }
+              .width('100%')
+              .constraintSize({ maxWidth: 420 })
+              .padding(24)
+            }
+          }
+          .layoutWeight(1)
+          .height('100%')
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+        }
+        .width('100%')
+        .height('100%')
+        .opacity(this.contentOpacity)
+        .translate({ y: this.contentOffsetY })
+        .blur(this.showBulkActionSheet || this.showCategoryMgmtSheet || this.showSetCategorySheet ||
+          this.showTagMgmtSheet || this.showSetTagSheet || this.showShareLimitSheet ? 16 : 0)
+        .animation({ duration: 220, curve: Curve.EaseOut })
+      } else {
+        Column() {
+          this.listMasterPane()
+        }
+        .width('100%')
+        .height('100%')
+        .opacity(this.contentOpacity)
+        .translate({ y: this.contentOffsetY })
+        .blur(this.showBulkActionSheet || this.showCategoryMgmtSheet || this.showSetCategorySheet ||
+          this.showTagMgmtSheet || this.showSetTagSheet || this.showShareLimitSheet ? 16 : 0)
+        .animation({ duration: 220, curve: Curve.EaseOut })
+      }
 
       if (this.showBulkActionSheet) {
         this.bulkActionSheet()

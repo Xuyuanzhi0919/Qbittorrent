@@ -11,3 +11,7 @@ export { TpToastBanner } from './components/TpToastBanner';
 export { TpFloatingBackTop } from './components/TpFloatingBackTop';
 export { FloatingBottomSheet, CenterAlertDialog, TpSheetHeader, TpDialogActions } from './components/TpModalKit';
 export { TpFormField } from './components/TpFormField';
+export { TpChartMath, PieceSummary } from './utils/TpChartMath';
+export { TpSpeedChart } from './components/TpSpeedChart';
+export { TpPieceHeatmap } from './components/TpPieceHeatmap';
+export { TpBreakpoint } from './utils/TpBreakpoint';

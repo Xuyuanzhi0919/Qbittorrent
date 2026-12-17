@@ -11,6 +11,7 @@ import { RssFeed } from '../model/RssFeed';
 import { RssRule } from '../model/RssRule';
 import { SearchPlugin, SearchResultsPage } from '../model/SearchResult';
 import { ServerPreferences } from '../model/ServerPreferences';
+import { ServerLogEntry, PeerLogEntry } from '../model/ServerLogEntry';
 import { ApiResult } from '../model/ApiResult';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppConstants } from '../common/constants/AppConstants';
@@ -858,6 +859,52 @@ export class QbittorrentService {
       () => this.getApi().setAppPreferences(patch)
     );
     return result.success;
+  }
+
+  async fetchTorrentPieceStates(hash: string): Promise<number[]> {
+    if (!this.connectionManager.isConnected || hash.length === 0) {
+      return [];
+    }
+    const result: ApiResult<number[]> = await this.executeWithAuthRetry<number[]>(
+      () => this.getApi().getTorrentPieceStates(hash)
+    );
+    return result.success && result.data !== null ? result.data : [];
+  }
+
+  async setFilesPriority(hash: string, fileIds: number[], priority: number): Promise<boolean> {
+    if (!this.connectionManager.isConnected || hash.length === 0 || fileIds.length === 0) {
+      return false;
+    }
+    const result: ApiResult<string> = await this.executeWithAuthRetry<string>(
+      () => this.getApi().setFilesPriority(hash, fileIds, priority)
+    );
+    return result.success;
+  }
+
+  async fetchMainLog(
+    normal: boolean = true,
+    info: boolean = true,
+    warning: boolean = true,
+    critical: boolean = true,
+    lastKnownId: number = -1
+  ): Promise<ServerLogEntry[]> {
+    if (!this.connectionManager.isConnected) {
+      return [];
+    }
+    const result: ApiResult<ServerLogEntry[]> = await this.executeWithAuthRetry<ServerLogEntry[]>(
+      () => this.getApi().getMainLog(normal, info, warning, critical, lastKnownId)
+    );
+    return result.success && result.data !== null ? result.data : [];
+  }
+
+  async fetchPeerLog(lastKnownId: number = -1): Promise<PeerLogEntry[]> {
+    if (!this.connectionManager.isConnected) {
+      return [];
+    }
+    const result: ApiResult<PeerLogEntry[]> = await this.executeWithAuthRetry<PeerLogEntry[]>(
+      () => this.getApi().getPeerLog(lastKnownId)
+    );
+    return result.success && result.data !== null ? result.data : [];
   }
 
   resetSyncCache(): void {

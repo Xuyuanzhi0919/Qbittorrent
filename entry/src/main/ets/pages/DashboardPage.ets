@@ -10,11 +10,12 @@ import { AppService } from './Index';
 import { motion } from '@kit.MultimodalAwarenessKit';
 
 import { ProgressBar } from '../components/ProgressBar';
-import { FloatingBottomSheet, CenterAlertDialog, TpAuroraBackdrop, TpFormField, TpHaptics } from '../ui';
+import { FloatingBottomSheet, CenterAlertDialog, TpAuroraBackdrop, TpBreakpoint, TpFormField, TpGlassCard, TpSpeedChart, TpChartMath, TpHaptics } from '../ui';
 
 @Component
 export struct DashboardPage {
   @StorageLink('rootTabBarReserveHeight') rootTabBarReserveHeight: number = 0;
+  @StorageProp('windowBreakpoint') windowBreakpoint: string = TpBreakpoint.SM;
   @StorageLink('currentTabIndex') @Watch('onPollingContextChanged') currentTabIndex: number = 0;
   @StorageLink('isAppForeground') @Watch('onPollingContextChanged') isAppForeground: boolean = true;
   @StorageLink('pollingInterval') @Watch('onPollingContextChanged') pollingInterval: number = AppConstants.DEFAULT_POLLING_INTERVAL;
@@ -56,6 +57,9 @@ export struct DashboardPage {
   @State limitTop: number = 0;
   @State pageHeight: number = 0;
   @State speedHistory: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  @State dlTrendSamples: number[] = [0, 0];
+  @State ulTrendSamples: number[] = [0, 0];
+  @State showSpeedTrend: boolean = true;
   @State headerOpacity: number = 0;
   @State headerOffsetY: number = 10;
   @State heroOpacity: number = 0;
@@ -152,6 +156,9 @@ export struct DashboardPage {
   }
 
   private startHoldingHandMonitoring(): void {
+    if (!canIUse('SystemCapability.MultimodalAwareness.Motion') || TpBreakpoint.isWide(this.windowBreakpoint)) {
+      return;
+    }
     try {
       motion.on('holdingHandChanged', this.holdingHandChangedCallback);
       hilog.info(AppConstants.LOG_DOMAIN, AppConstants.LOG_TAG, 'Holding hand monitoring started');
@@ -387,6 +394,8 @@ export struct DashboardPage {
       if (info !== null) {
         this.dlSpeed = info.dl_info_speed;
         this.ulSpeed = info.up_info_speed;
+        this.dlTrendSamples = TpChartMath.appendSample(this.dlTrendSamples, info.dl_info_speed, 48);
+        this.ulTrendSamples = TpChartMath.appendSample(this.ulTrendSamples, info.up_info_speed, 48);
         this.dlData = info.dl_info_data;
         this.ulData = info.up_info_data;
         this.dlRateLimit = info.dl_rate_limit;
@@ -460,6 +469,11 @@ export struct DashboardPage {
     const next: number[] = this.speedHistory.slice(1);
     next.push(Math.max(0, speed));
     this.speedHistory = next;
+  }
+
+  private getSparkBarHeightByIndex(idx: number): number {
+    const sample: number = idx >= 0 && idx < this.speedHistory.length ? this.speedHistory[idx] : 0;
+    return this.getSparkBarHeight(sample);
   }
 
   private getSparkBarHeight(sample: number): number {
@@ -691,19 +705,42 @@ export struct DashboardPage {
 
       Refresh({ refreshing: $$this.isPullRefreshing }) {
         Scroll() {
-          Column({ space: 9 }) {
-            if (this.actionMessage.length > 0) {
-              this.actionBanner()
-            }
-            this.headerSection()
-            this.heroSection()
-            this.quickControlStrip()
-            this.bentoGrid()
+          Column() {
+            Column({ space: 10 }) {
+              if (this.actionMessage.length > 0) {
+                this.actionBanner()
+              }
+              this.headerSection()
+              if (TpBreakpoint.isWide(this.windowBreakpoint)) {
+                Row({ space: 12 }) {
+                  Column({ space: 10 }) {
+                    this.heroSection()
+                    this.quickControlStrip()
+                  }
+                  .layoutWeight(52)
 
-            this.tasksSection()
+                  Column({ space: 10 }) {
+                    this.speedTrendCard()
+                  }
+                  .layoutWeight(48)
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Top)
+              } else {
+                this.heroSection()
+                this.quickControlStrip()
+                this.speedTrendCard()
+              }
+              this.bentoGrid()
+
+              this.tasksSection()
+            }
+            .width('100%')
+            .constraintSize({ maxWidth: 1120 })
+            .padding({ left: 16, right: 16, top: 56, bottom: this.rootTabBarReserveHeight + 66 })
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 56, bottom: this.rootTabBarReserveHeight + 66 })
+          .alignItems(HorizontalAlign.Center)
         }
         .scrollBar(BarState.Off)
         .align(Alignment.Top).edgeEffect(EdgeEffect.Spring)
@@ -734,6 +771,46 @@ export struct DashboardPage {
     .onAreaChange((_old: Area, newV: Area) => {
       this.updatePageSize(newV.width as number, newV.height as number);
     })
+  }
+
+  @Builder
+  speedTrendCard() {
+    TpGlassCard({ cardPadding: 14, contentSpace: 10 }) {
+      Row({ space: 8 }) {
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right'))
+            .fontSize(15)
+            .fontColor([$r('app.color.accent_color')])
+          Text('实时速率趋势')
+            .fontSize(13)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary'))
+        }
+        Blank()
+        Text(this.showSpeedTrend ? '收起' : '展开')
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.accent_color'))
+          .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+          .backgroundColor($r('app.color.dashboard_surface_info'))
+          .borderRadius(999)
+          .onClick(() => {
+            this.triggerHaptic();
+            this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.84) }, () => {
+              this.showSpeedTrend = !this.showSpeedTrend;
+            });
+          })
+      }
+      .width('100%')
+
+      if (this.showSpeedTrend) {
+        TpSpeedChart({
+          dlSamples: this.dlTrendSamples,
+          ulSamples: this.ulTrendSamples,
+          chartHeight: 100
+        })
+      }
+    }
   }
 
   @Builder
@@ -972,16 +1049,18 @@ export struct DashboardPage {
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
 
-          // Live animated sparkline bars
+          // Live animated sparkline bars (direct index binding preserves node identity for smooth height animation)
           Row({ space: 3 }) {
-            ForEach(this.speedHistory, (sample: number, idx?: number) => {
-              Row()
-                .width(5)
-                .height(this.getSparkBarHeight(sample))
-                .borderRadius(3)
-                .backgroundColor(idx === this.speedHistory.length - 1 ? '#FFFFFF' : '#73FFFFFF')
-                .animation({ duration: 360, curve: Curve.FastOutSlowIn })
-            }, (_sample: number, idx?: number) => `spark_${idx ?? 0}`)
+            Row().width(5).height(this.getSparkBarHeightByIndex(0)).borderRadius(3).backgroundColor('#73FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
+            Row().width(5).height(this.getSparkBarHeightByIndex(1)).borderRadius(3).backgroundColor('#73FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
+            Row().width(5).height(this.getSparkBarHeightByIndex(2)).borderRadius(3).backgroundColor('#73FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
+            Row().width(5).height(this.getSparkBarHeightByIndex(3)).borderRadius(3).backgroundColor('#73FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
+            Row().width(5).height(this.getSparkBarHeightByIndex(4)).borderRadius(3).backgroundColor('#73FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
+            Row().width(5).height(this.getSparkBarHeightByIndex(5)).borderRadius(3).backgroundColor('#73FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
+            Row().width(5).height(this.getSparkBarHeightByIndex(6)).borderRadius(3).backgroundColor('#73FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
+            Row().width(5).height(this.getSparkBarHeightByIndex(7)).borderRadius(3).backgroundColor('#73FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
+            Row().width(5).height(this.getSparkBarHeightByIndex(8)).borderRadius(3).backgroundColor('#73FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
+            Row().width(5).height(this.getSparkBarHeightByIndex(9)).borderRadius(3).backgroundColor('#FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
           }
           .height(36)
           .alignItems(VerticalAlign.Bottom)
@@ -1155,8 +1234,8 @@ export struct DashboardPage {
 
   @Builder
   bentoGrid() {
-    Column({ space: 9 }) {
-      Row({ space: 10 }) {
+    GridRow({ columns: { sm: 2, md: 4, lg: 4 }, gutter: { x: 10, y: 9 } }) {
+      GridCol({ span: 1 }) {
         Column({ space: 4 }) {
           Row({ space: 6 }) {
             Image($r('app.media.tp_down')).width(7).height(7)
@@ -1170,7 +1249,7 @@ export struct DashboardPage {
             .fontSize(11).fontColor($r('app.color.text_hint'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         }
-        .layoutWeight(1).height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
+        .width('100%').height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
         .justifyContent(FlexAlign.Center)
         .backgroundColor($r('app.color.card_background')).borderRadius(20)
         .border({ width: 1, color: $r('app.color.dashboard_border') })
@@ -1179,7 +1258,9 @@ export struct DashboardPage {
             .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
             .buildEffect()
         )
+      }
 
+      GridCol({ span: 1 }) {
         Column({ space: 4 }) {
           Row({ space: 6 }) {
             Image($r('app.media.tp_up')).width(7).height(7)
@@ -1193,7 +1274,7 @@ export struct DashboardPage {
             .fontSize(11).fontColor($r('app.color.text_hint'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         }
-        .layoutWeight(1).height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
+        .width('100%').height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
         .justifyContent(FlexAlign.Center)
         .backgroundColor($r('app.color.card_background')).borderRadius(20)
         .border({ width: 1, color: $r('app.color.dashboard_border') })
@@ -1203,9 +1284,8 @@ export struct DashboardPage {
             .buildEffect()
         )
       }
-      .width('100%')
 
-      Row({ space: 10 }) {
+      GridCol({ span: 1 }) {
         Column({ space: 4 }) {
           Row({ space: 6 }) {
             Image($r('app.media.tp_tasks')).width(7).height(7)
@@ -1219,7 +1299,7 @@ export struct DashboardPage {
             .fontSize(11).fontColor($r('app.color.text_hint'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         }
-        .layoutWeight(1).height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
+        .width('100%').height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
         .justifyContent(FlexAlign.Center)
         .backgroundColor($r('app.color.card_background')).borderRadius(20)
         .border({ width: 1, color: $r('app.color.dashboard_border') })
@@ -1228,7 +1308,9 @@ export struct DashboardPage {
             .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
             .buildEffect()
         )
+      }
 
+      GridCol({ span: 1 }) {
         Column({ space: 4 }) {
           Row({ space: 6 }) {
             Image($r('app.media.tp_dht')).width(7).height(7)
@@ -1242,7 +1324,7 @@ export struct DashboardPage {
             .fontSize(11).fontColor($r('app.color.text_hint'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         }
-        .layoutWeight(1).height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
+        .width('100%').height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
         .justifyContent(FlexAlign.Center)
         .backgroundColor($r('app.color.card_background')).borderRadius(20)
         .border({ width: 1, color: $r('app.color.dashboard_border') })
@@ -1252,7 +1334,6 @@ export struct DashboardPage {
             .buildEffect()
         )
       }
-      .width('100%')
     }
     .width('100%')
     .opacity(this.bentoOpacity)
@@ -1275,15 +1356,21 @@ export struct DashboardPage {
         this.emptyTaskCard()
       }
 
-      if (!this.isLoading) {
-        ForEach(this.activeTorrents, (torrent: TorrentInfo, index?: number) => {
-          Column({ space: 8 }) {
-            this.taskRow(index as number)
-            if (this.expandedTaskHash === torrent.hash) {
-              this.taskExpandedPanel(index as number)
+      if (!this.isLoading && this.activeTorrents.length > 0) {
+        GridRow({ columns: { sm: 1, md: 2, lg: 2 }, gutter: { x: 10, y: 8 } }) {
+          ForEach(this.activeTorrents, (torrent: TorrentInfo, index?: number) => {
+            GridCol({ span: 1 }) {
+              Column({ space: 8 }) {
+                this.taskRow(index as number)
+                if (this.expandedTaskHash === torrent.hash) {
+                  this.taskExpandedPanel(index as number)
+                }
+              }
+              .width('100%')
             }
-          }
-        }, (torrent: TorrentInfo) => this.getTaskRenderKey(torrent))
+          }, (torrent: TorrentInfo) => this.getTaskRenderKey(torrent))
+        }
+        .width('100%')
       }
     }
     .width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 })
