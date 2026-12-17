@@ -10,6 +10,8 @@ import { ServerStatusSnapshot } from '../model/ServerStatusSnapshot';
 import { DownloadHistoryRecord } from '../model/DownloadHistoryRecord';
 import { ServerLogEntry, PeerLogEntry, ServerLogType } from '../model/ServerLogEntry';
 import { TorrentInfo } from '../model/TorrentInfo';
+import { TmdbConfig } from '../model/MediaInfo';
+import { TmdbService, TmdbTestResult } from '../service/TmdbService';
 import {
   BatchTrackerResult,
   HealthScanReport,
@@ -55,8 +57,20 @@ export struct SettingsPage {
   @State @Watch('onAnySheetChanged') showHistorySheet: boolean = false;
   @State @Watch('onAnySheetChanged') showServerLogsSheet: boolean = false;
   @State @Watch('onAnySheetChanged') showTrackerHealthSheet: boolean = false;
+  @State @Watch('onAnySheetChanged') showTmdbConfigSheet: boolean = false;
   @State logsIconTick: number = 0;
   @State healthIconTick: number = 0;
+  @State tmdbIconTick: number = 0;
+  @State tmdbApiKeyInput: string = '';
+  @State tmdbApiBaseInput: string = '';
+  @State tmdbImageBaseInput: string = '';
+  @State tmdbEnableBangumi: boolean = true;
+  @State tmdbEnableDouban: boolean = true;
+  @State tmdbEnableFreeFallback: boolean = true;
+  @State tmdbTestStatus: string = '';
+  @State tmdbSummaryText: string = '多源免 Key 刮削已启用 · 豆瓣 / BGM / 欧美';
+  @State isTestingTmdb: boolean = false;
+  @State isSavingTmdb: boolean = false;
   @State trackerHealthTab: number = 0; // 0 = 异常巡检, 1 = Tracker 域名
   @State healthIssueFilter: number = 0; // 0 = 全部, 1 = Tracker 异常, 2 = 错误/缺失, 3 = 无种停滞
   @State isScanningHealth: boolean = false;
@@ -127,7 +141,89 @@ export struct SettingsPage {
     this.appLockEnabled = await store.loadAppLockEnabled();
     this.downloadHistory = await store.loadDownloadHistory();
     this.savedServers = await this.connectionManager.refreshSavedServers();
+    await this.refreshTmdbSummary();
     await this.loadServerVersions();
+  }
+
+  private async refreshTmdbSummary(): Promise<void> {
+    const tmdb: TmdbService = TmdbService.getInstance();
+    await tmdb.ensureInitialized();
+    const cfg: TmdbConfig = tmdb.getConfig();
+    const cachedCount: number = tmdb.getCachedHitCount();
+    const activeSources: string[] = [];
+    if (cfg.isConfigured()) {
+      activeSources.push('TMDB');
+    }
+    if (cfg.enableDouban) {
+      activeSources.push('豆瓣');
+    }
+    if (cfg.enableBangumi) {
+      activeSources.push('BGM');
+    }
+    if (cfg.enableFreeFallback) {
+      activeSources.push('欧美源');
+    }
+    if (activeSources.length > 0) {
+      this.tmdbSummaryText = cachedCount > 0
+        ? `${activeSources.join('/')} · 已缓存 ${cachedCount} 部海报`
+        : `${activeSources.join('/')} 多源自动刮削`;
+    } else {
+      this.tmdbSummaryText = '仅离线解析 · 点击开启多源海报刮削';
+    }
+  }
+
+  private async openTmdbConfigSheet(): Promise<void> {
+    const tmdb: TmdbService = TmdbService.getInstance();
+    await tmdb.ensureInitialized();
+    const cfg: TmdbConfig = tmdb.getConfig();
+    this.tmdbApiKeyInput = cfg.apiKey;
+    this.tmdbApiBaseInput = cfg.apiBaseUrl;
+    this.tmdbImageBaseInput = cfg.imageBaseUrl;
+    this.tmdbEnableBangumi = cfg.enableBangumi;
+    this.tmdbEnableDouban = cfg.enableDouban;
+    this.tmdbEnableFreeFallback = cfg.enableFreeFallback;
+    this.tmdbTestStatus = '';
+    this.showTmdbConfigSheet = true;
+  }
+
+  private async handleTestTmdbConnection(): Promise<void> {
+    if (this.isTestingTmdb) {
+      return;
+    }
+    this.isTestingTmdb = true;
+    this.tmdbTestStatus = '正在测试 TMDB 连通性…';
+    const cfg: TmdbConfig = new TmdbConfig();
+    cfg.apiKey = this.tmdbApiKeyInput.trim();
+    cfg.apiBaseUrl = this.tmdbApiBaseInput.trim();
+    cfg.imageBaseUrl = this.tmdbImageBaseInput.trim();
+    const result: TmdbTestResult = await TmdbService.getInstance().testConnection(cfg);
+    this.isTestingTmdb = false;
+    this.tmdbTestStatus = result.message;
+  }
+
+  private async handleSaveTmdbConfig(): Promise<void> {
+    if (this.isSavingTmdb) {
+      return;
+    }
+    this.isSavingTmdb = true;
+    const cfg: TmdbConfig = new TmdbConfig();
+    cfg.apiKey = this.tmdbApiKeyInput.trim();
+    cfg.apiBaseUrl = this.tmdbApiBaseInput.trim();
+    cfg.imageBaseUrl = this.tmdbImageBaseInput.trim();
+    cfg.enableBangumi = this.tmdbEnableBangumi;
+    cfg.enableDouban = this.tmdbEnableDouban;
+    cfg.enableFreeFallback = this.tmdbEnableFreeFallback;
+    await TmdbService.getInstance().updateConfig(cfg);
+    await this.refreshTmdbSummary();
+    this.isSavingTmdb = false;
+    this.showTmdbConfigSheet = false;
+    this.showActionMessage('已保存多源影音海报刮削配置');
+  }
+
+  private async handleClearTmdbCache(): Promise<void> {
+    await TmdbService.getInstance().clearCache();
+    await this.refreshTmdbSummary();
+    this.showActionMessage('已清空本地海报缓存');
   }
 
   private playEntranceMotion(): void {
@@ -331,7 +427,7 @@ export struct SettingsPage {
     AppStorage.setOrCreate('showRootTabBar',
       !this.showDisconnectConfirm && !this.showServerListSheet && !this.showServerPrefsSheet &&
       !this.showFeedbackSheet && !this.showHistorySheet && !this.showServerLogsSheet &&
-      !this.showTrackerHealthSheet);
+      !this.showTrackerHealthSheet && !this.showTmdbConfigSheet);
   }
 
   private async openTrackerHealthSheet(): Promise<void> {
@@ -812,7 +908,7 @@ export struct SettingsPage {
       .backgroundColor(Color.Transparent)
       .blur(this.showDisconnectConfirm || this.showServerListSheet || this.showServerPrefsSheet ||
         this.showFeedbackSheet || this.showHistorySheet || this.showServerLogsSheet ||
-        this.showTrackerHealthSheet ? 16 : 0)
+        this.showTrackerHealthSheet || this.showTmdbConfigSheet ? 16 : 0)
       .animation({ duration: 220, curve: Curve.EaseOut })
 
       Column() {
@@ -844,6 +940,9 @@ export struct SettingsPage {
       }
       if (this.showTrackerHealthSheet) {
         this.trackerHealthSheet()
+      }
+      if (this.showTmdbConfigSheet) {
+        this.tmdbConfigSheet()
       }
     }
     .width('100%')
@@ -1014,6 +1113,15 @@ export struct SettingsPage {
       this.settingsRow('Tracker 维护与健康巡检', '异常任务诊断 · 域名批量替换与重连', $r('sys.symbol.dot_radiowaves_left_and_right'), this.healthIconTick, () => {
         this.healthIconTick += 1;
         this.openTrackerHealthSheet();
+      })
+
+      Divider()
+        .color($r('app.color.dashboard_border_soft'))
+        .margin({ left: 58 })
+
+      this.settingsRow('影音海报与 TMDB 刮削', this.tmdbSummaryText, $r('sys.symbol.play_fill'), this.tmdbIconTick, () => {
+        this.tmdbIconTick += 1;
+        this.openTmdbConfigSheet();
       })
 
       Divider()
@@ -2174,6 +2282,162 @@ export struct SettingsPage {
             .constraintSize({ maxHeight: 310 }).scrollBar(BarState.Off)
           }
         }
+      }
+      .width('100%')
+    }
+  }
+
+  @Builder
+  tmdbConfigSheet() {
+    FloatingBottomSheet({
+      onDismiss: () => {
+        if (!this.isSavingTmdb) {
+          this.showTmdbConfigSheet = false;
+        }
+      }
+    }) {
+      Column({ space: 12 }) {
+        TpSheetHeader({
+          title: '多源影音海报刮削',
+          subtitle: '免 Key 内置豆瓣/Bangumi/欧美源瀑布流，支持叠加 TMDB',
+          onClose: () => {
+            if (!this.isSavingTmdb) {
+              this.showTmdbConfigSheet = false;
+            }
+          }
+        })
+
+        // Free zero-key multi-source toggles
+        Column({ space: 8 }) {
+          Row() {
+            Column({ space: 2 }) {
+              Text('豆瓣影视（免 Key · 自动本地缓存去防盗链）')
+                .fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+              Text('擅长华语电影、国产剧与中文译名')
+                .fontSize(10).fontColor($r('app.color.text_hint'))
+            }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.tmdbEnableDouban })
+              .selectedColor($r('app.color.accent_color'))
+              .onChange((isOn: boolean) => { this.tmdbEnableDouban = isOn; })
+          }.width('100%')
+
+          Row() {
+            Column({ space: 2 }) {
+              Text('Bangumi 番组计划（免 Key · 国内直连）')
+                .fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+              Text('擅长新番动漫、日剧与字幕组译名')
+                .fontSize(10).fontColor($r('app.color.text_hint'))
+            }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.tmdbEnableBangumi })
+              .selectedColor($r('app.color.accent_color'))
+              .onChange((isOn: boolean) => { this.tmdbEnableBangumi = isOn; })
+          }.width('100%')
+
+          Row() {
+            Column({ space: 2 }) {
+              Text('TVMaze / iTunes（免 Key · 欧美兜底）')
+                .fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+              Text('擅长欧美电影与美剧高清官方海报')
+                .fontSize(10).fontColor($r('app.color.text_hint'))
+            }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.tmdbEnableFreeFallback })
+              .selectedColor($r('app.color.accent_color'))
+              .onChange((isOn: boolean) => { this.tmdbEnableFreeFallback = isOn; })
+          }.width('100%')
+        }
+        .width('100%')
+        .padding(12)
+        .backgroundColor($r('app.color.modal_input_bg'))
+        .border({ width: 1, color: $r('app.color.dashboard_border_soft') })
+        .borderRadius(14)
+
+        Column({ space: 6 }) {
+          Text('可选：TMDB API Key（v3）或 Read Access Token（v4）')
+            .fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
+          TextInput({ placeholder: '留空则仅使用本地渐变封面与画质徽标', text: this.tmdbApiKeyInput })
+            .type(InputType.Password)
+            .height(44)
+            .borderRadius(12)
+            .backgroundColor($r('app.color.modal_input_bg'))
+            .border({ width: 1, color: $r('app.color.dashboard_border') })
+            .fontColor($r('app.color.text_primary'))
+            .onChange((val: string) => {
+              this.tmdbApiKeyInput = val;
+            })
+        }
+
+        Column({ space: 6 }) {
+          Text('API 地址（国内网络可替换为自建反代，留空使用官方）')
+            .fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
+          TpFormField({
+            placeholder: 'https://api.themoviedb.org/3',
+            value: this.tmdbApiBaseInput,
+            inputHeight: 40,
+            onValueChange: (val: string) => {
+              this.tmdbApiBaseInput = val;
+            }
+          })
+        }
+
+        Column({ space: 6 }) {
+          Text('图片地址（可选反代，留空使用官方 w342）')
+            .fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
+          TpFormField({
+            placeholder: 'https://image.tmdb.org/t/p/w342',
+            value: this.tmdbImageBaseInput,
+            inputHeight: 40,
+            onValueChange: (val: string) => {
+              this.tmdbImageBaseInput = val;
+            }
+          })
+        }
+
+        if (this.tmdbTestStatus.length > 0) {
+          Text(this.tmdbTestStatus)
+            .fontSize(12)
+            .fontColor(this.tmdbTestStatus.includes('成功') ? $r('app.color.success_color') : $r('app.color.warning_color'))
+            .width('100%')
+        }
+
+        Row({ space: 8 }) {
+          Button(this.isTestingTmdb ? '测试中…' : '测试连通性')
+            .layoutWeight(1)
+            .height(40)
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.accent_color'))
+            .backgroundColor($r('app.color.dashboard_surface_info'))
+            .borderRadius(999)
+            .enabled(!this.isTestingTmdb && !this.isSavingTmdb)
+            .onClick(() => {
+              this.handleTestTmdbConnection();
+            })
+
+          Button(`清空缓存 (${TmdbService.getInstance().getCachedHitCount()})`)
+            .height(40)
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_secondary'))
+            .backgroundColor($r('app.color.modal_input_bg'))
+            .borderRadius(999)
+            .padding({ left: 14, right: 14 })
+            .enabled(!this.isSavingTmdb)
+            .onClick(() => {
+              this.handleClearTmdbCache();
+            })
+        }.width('100%')
+
+        Button(this.isSavingTmdb ? '保存中…' : '保存配置')
+          .width('100%')
+          .height(44)
+          .fontSize(14)
+          .fontColor(Color.White)
+          .backgroundColor($r('app.color.accent_color'))
+          .borderRadius(999)
+          .enabled(!this.isSavingTmdb)
+          .onClick(() => {
+            this.handleSaveTmdbConfig();
+          })
       }
       .width('100%')
     }

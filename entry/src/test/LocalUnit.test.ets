@@ -26,6 +26,8 @@ import {
   TrackerHealthHelper,
   TrackerHealthItem
 } from '../main/ets/model/TrackerHealth';
+import { MediaDisplayUnit, ParsedMediaMeta, TmdbConfig } from '../main/ets/model/MediaInfo';
+import { MediaGroupAggregator, MediaTitleParser } from '../main/ets/common/utils/MediaTitleParser';
 
 export default function localUnitTest() {
   describe('FormatUtilsTests', () => {
@@ -560,6 +562,113 @@ export default function localUnitTest() {
       expect(domains[1].domain).assertEqual('tracker.opentrackr.org:1337');
       expect(domains[1].torrentCount).assertEqual(2);
       expect(domains[1].workingCount).assertEqual(2);
+    });
+
+    it('parses movie, TV series, anime, Chinese drama, and non-media torrent names accurately', 0, () => {
+      // 1. Western 4K UHD Remux movie
+      const movie: ParsedMediaMeta = MediaTitleParser.parse(
+        'Dune.Part.Two.2024.2160p.UHD.BluRay.REMUX.DV.HDR10+.HEVC.TrueHD.Atmos-FraMeSToR.mkv'
+      );
+      expect(movie.kind).assertEqual('movie');
+      expect(movie.cleanTitle).assertEqual('Dune Part Two');
+      expect(movie.year).assertEqual(2024);
+      expect(movie.resolution).assertEqual('4K');
+      expect(movie.hdrTag).assertEqual('DV');
+      expect(movie.audioTag).assertEqual('Atmos');
+      expect(movie.codecTag).assertEqual('HEVC');
+      expect(movie.releaseGroup).assertEqual('FraMeSToR');
+
+      // 2. Western TV series episode
+      const ep: ParsedMediaMeta = MediaTitleParser.parse(
+        'Severance.S02E05.2160p.ATVP.WEB-DL.DDP5.1.Atmos.DV.H.265-FLUX'
+      );
+      expect(ep.kind).assertEqual('series');
+      expect(ep.cleanTitle).assertEqual('Severance');
+      expect(ep.season).assertEqual(2);
+      expect(ep.episode).assertEqual(5);
+      expect(ep.getEpisodeBadge()).assertEqual('S02E05');
+
+      // 3. Anime fansub
+      const anime: ParsedMediaMeta = MediaTitleParser.parse(
+        '[ANi] 葬送的芙莉莲 - 12 [1080P][Baha][WEB-DL][AAC AVC][CHT]'
+      );
+      expect(anime.kind).assertEqual('anime');
+      expect(anime.cleanTitle).assertEqual('葬送的芙莉莲');
+      expect(anime.episode).assertEqual(12);
+      expect(anime.resolution).assertEqual('1080P');
+      expect(anime.subtitleTag).assertEqual('繁中');
+      expect(anime.releaseGroup).assertEqual('ANi');
+
+      // 4. Chinese drama
+      const cnDrama: ParsedMediaMeta = MediaTitleParser.parse('庆余年.第二季.EP08.2024.4K.HDR.国语中字');
+      expect(cnDrama.kind).assertEqual('series');
+      expect(cnDrama.cleanTitle).assertEqual('庆余年');
+      expect(cnDrama.season).assertEqual(2);
+      expect(cnDrama.episode).assertEqual(8);
+      expect(cnDrama.resolution).assertEqual('4K');
+      expect(cnDrama.hdrTag).assertEqual('HDR');
+      expect(cnDrama.subtitleTag).assertEqual('中字');
+
+      // 5. Non-media ISO & hex hash stay as 'other'
+      const iso: ParsedMediaMeta = MediaTitleParser.parse('ubuntu-24.04-desktop-amd64.iso');
+      expect(iso.kind).assertEqual('other');
+      const hex: ParsedMediaMeta = MediaTitleParser.parse('6a585f6f14a819bd6fbae94dec6370e76a09d8ce');
+      expect(hex.kind).assertEqual('other');
+      expect(hex.getTmdbCacheKey()).assertEqual('');
+
+      // 6. TmdbConfig URL builder & bilingual search candidate splitting
+      const cfg: TmdbConfig = new TmdbConfig();
+      cfg.apiKey = '1234567890abcdef1234567890abcdef';
+      expect(cfg.isConfigured()).assertTrue();
+      expect(cfg.hasAnySourceEnabled()).assertTrue();
+      expect(cfg.buildPosterUrl('/abc.jpg')).assertEqual('https://image.tmdb.org/t/p/w342/abc.jpg');
+
+      const bilingual: ParsedMediaMeta = MediaTitleParser.parse(
+        '[喵萌奶茶屋] 葬送的芙莉莲 / Sousou no Frieren - 12 [1080P][简日双语]'
+      );
+      const candidates: string[] = MediaTitleParser.buildSearchCandidates(bilingual);
+      expect(candidates.length >= 2).assertTrue();
+      expect(candidates[0]).assertEqual('葬送的芙莉莲');
+      expect(candidates[1]).assertEqual('Sousou no Frieren');
+    });
+
+    it('aggregates multi-episode series torrents into sorted group units while keeping singletons flat', 0, () => {
+      const e5: TorrentInfo = TorrentInfo.fromJson({
+        'hash': 'ep5',
+        'name': 'Severance.S02E05.2160p.WEB-DL.DV.H.265',
+        'size': 4000,
+        'progress': 0.5,
+        'dlspeed': 1000,
+        'state': 'downloading'
+      });
+      const e2: TorrentInfo = TorrentInfo.fromJson({
+        'hash': 'ep2',
+        'name': 'Severance.S02E02.2160p.WEB-DL.DV.H.265',
+        'size': 3000,
+        'progress': 1.0,
+        'dlspeed': 0,
+        'state': 'uploading'
+      });
+      const solo: TorrentInfo = TorrentInfo.fromJson({
+        'hash': 'mov1',
+        'name': 'Dune.Part.Two.2024.2160p.REMUX.DV',
+        'size': 50000,
+        'progress': 1.0,
+        'state': 'uploading'
+      });
+
+      const units: MediaDisplayUnit[] = MediaGroupAggregator.groupTorrents([e5, solo, e2]);
+      expect(units.length).assertEqual(2);
+      expect(units[0].isSeriesGroup).assertTrue();
+      expect(units[0].torrents.length).assertEqual(2);
+      // Sorted ascending by episode number: E02 before E05
+      expect(units[0].torrents[0].hash).assertEqual('ep2');
+      expect(units[0].torrents[1].hash).assertEqual('ep5');
+      expect(units[0].completedCount).assertEqual(1);
+      expect(units[0].totalSize).assertEqual(7000);
+      expect(units[0].totalDlSpeed).assertEqual(1000);
+      expect(units[1].isSeriesGroup).assertFalse();
+      expect(units[1].torrents[0].hash).assertEqual('mov1');
     });
   });
 }

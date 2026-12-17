@@ -4,10 +4,12 @@ import { AppConstants } from '../common/constants/AppConstants';
 import { ServerConfig } from '../model/ServerConfig';
 import { DownloadTemplate } from '../model/DownloadTemplate';
 import { DownloadHistoryRecord } from '../model/DownloadHistoryRecord';
+import { TmdbConfig, TmdbMetadata } from '../model/MediaInfo';
 import { Logger } from '../common/utils/Logger';
 
 export class PreferencesStore {
   private prefs: preferences.Preferences | null = null;
+  private cacheDirPath: string = '';
   private static instance: PreferencesStore | null = null;
   private initPromise: Promise<void> | null = null;
   private initStarted: boolean = false;
@@ -30,11 +32,16 @@ export class PreferencesStore {
 
   private async doInit(context: Context): Promise<void> {
     try {
+      this.cacheDirPath = context.cacheDir || '';
       this.prefs = await preferences.getPreferences(context, AppConstants.PREFS_NAME);
       Logger.info('PreferencesStore initialized');
     } catch (err) {
       Logger.error('Failed to init PreferencesStore: ' + JSON.stringify(err));
     }
+  }
+
+  getCacheDir(): string {
+    return this.cacheDirPath;
   }
 
   async waitForInit(): Promise<void> {
@@ -500,5 +507,134 @@ export class PreferencesStore {
     } catch (err) {
       Logger.error('Failed to save download_history_records: ' + JSON.stringify(err));
     }
+  }
+
+  async saveDownloadViewMode(mode: string): Promise<void> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return;
+    }
+    try {
+      await this.prefs.put('download_view_mode', mode);
+      await this.prefs.flush();
+    } catch (err) {
+      Logger.error('Failed to save download_view_mode: ' + JSON.stringify(err));
+    }
+  }
+
+  async loadDownloadViewMode(): Promise<string> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return 'media';
+    }
+    try {
+      const mode: string = await this.prefs.get('download_view_mode', 'media') as string;
+      return mode === 'classic' ? 'classic' : 'media';
+    } catch (err) {
+      return 'media';
+    }
+  }
+
+  async saveTmdbConfig(config: TmdbConfig): Promise<void> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return;
+    }
+    try {
+      const obj: Record<string, Object> = {
+        'apiKey': config.apiKey.trim(),
+        'apiBaseUrl': config.apiBaseUrl.trim(),
+        'imageBaseUrl': config.imageBaseUrl.trim(),
+        'enableBangumi': config.enableBangumi,
+        'enableDouban': config.enableDouban,
+        'enableFreeFallback': config.enableFreeFallback
+      };
+      await this.prefs.put('tmdb_config', JSON.stringify(obj));
+      await this.prefs.flush();
+    } catch (err) {
+      Logger.error('Failed to save tmdb_config: ' + JSON.stringify(err));
+    }
+  }
+
+  async loadTmdbConfig(): Promise<TmdbConfig> {
+    const config: TmdbConfig = new TmdbConfig();
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return config;
+    }
+    try {
+      const raw: string = await this.prefs.get('tmdb_config', '') as string;
+      if (raw.length === 0) {
+        return config;
+      }
+      const parsed: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
+      if (typeof parsed['apiKey'] === 'string') {
+        config.apiKey = parsed['apiKey'] as string;
+      }
+      if (typeof parsed['apiBaseUrl'] === 'string' && (parsed['apiBaseUrl'] as string).trim().length > 0) {
+        config.apiBaseUrl = parsed['apiBaseUrl'] as string;
+      }
+      if (typeof parsed['imageBaseUrl'] === 'string' && (parsed['imageBaseUrl'] as string).trim().length > 0) {
+        config.imageBaseUrl = parsed['imageBaseUrl'] as string;
+      }
+      if (typeof parsed['enableBangumi'] === 'boolean') {
+        config.enableBangumi = parsed['enableBangumi'] as boolean;
+      }
+      if (typeof parsed['enableDouban'] === 'boolean') {
+        config.enableDouban = parsed['enableDouban'] as boolean;
+      }
+      if (typeof parsed['enableFreeFallback'] === 'boolean') {
+        config.enableFreeFallback = parsed['enableFreeFallback'] as boolean;
+      }
+    } catch (err) {
+      Logger.error('Failed to load tmdb_config: ' + JSON.stringify(err));
+    }
+    return config;
+  }
+
+  async saveTmdbCache(entries: TmdbMetadata[]): Promise<void> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return;
+    }
+    try {
+      const trimmed: TmdbMetadata[] = entries.length > 120 ? entries.slice(0, 120) : entries;
+      const serialized: Record<string, Object>[] = [];
+      for (let i: number = 0; i < trimmed.length; i++) {
+        serialized.push(trimmed[i].toJson());
+      }
+      await this.prefs.put('tmdb_meta_cache', JSON.stringify(serialized));
+      await this.prefs.flush();
+    } catch (err) {
+      Logger.error('Failed to save tmdb_meta_cache: ' + JSON.stringify(err));
+    }
+  }
+
+  async loadTmdbCache(): Promise<TmdbMetadata[]> {
+    const result: TmdbMetadata[] = [];
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return result;
+    }
+    try {
+      const raw: string = await this.prefs.get('tmdb_meta_cache', '') as string;
+      if (raw.length === 0) {
+        return result;
+      }
+      const arr: Object = JSON.parse(raw) as Object;
+      if (!Array.isArray(arr)) {
+        return result;
+      }
+      const list: Object[] = arr as Object[];
+      for (let i: number = 0; i < list.length; i++) {
+        const item: Object = list[i];
+        if (item !== null && item !== undefined && typeof item === 'object') {
+          result.push(TmdbMetadata.fromJson(item as Record<string, Object>));
+        }
+      }
+    } catch (err) {
+      Logger.error('Failed to load tmdb_meta_cache: ' + JSON.stringify(err));
+    }
+    return result;
   }
 }

@@ -4,7 +4,13 @@ import { FormatUtils } from '../common/utils/FormatUtils';
 import { QbittorrentService } from '../service/QbittorrentService';
 import { TorrentInfo } from '../model/TorrentInfo';
 import { BatchTrackerResult, TrackerHealthHelper } from '../model/TrackerHealth';
+import { MediaDisplayUnit, ParsedMediaMeta, TmdbMetadata } from '../model/MediaInfo';
+import { MediaGroupAggregator, MediaTitleParser } from '../common/utils/MediaTitleParser';
 import { TorrentListItem } from '../components/TorrentListItem';
+import { MediaTorrentCard } from '../components/MediaTorrentCard';
+import { MediaSeriesGroupCard } from '../components/MediaSeriesGroupCard';
+import { TmdbService } from '../service/TmdbService';
+import { PreferencesStore } from '../store/PreferencesStore';
 import { AppConstants } from '../common/constants/AppConstants';
 import { AppService } from './Index';
 import { TorrentDetailPage } from './TorrentDetailPage';
@@ -71,6 +77,14 @@ export struct TorrentListPage {
   @State searchFocused: boolean = false;
   @State filterIconTick: number = 0;
   @State multiIconTick: number = 0;
+  @State viewMode: string = 'media';
+  @State tmdbVersion: number = 0;
+  @State viewIconTick: number = 0;
+  @State @Watch('onAnySheetChanged') showManualMatchSheet: boolean = false;
+  @State manualMatchCacheKey: string = '';
+  @State manualMatchQuery: string = '';
+  @State manualMatchResults: TmdbMetadata[] = [];
+  @State isSearchingManualMatch: boolean = false;
   @State segmentBarWidth: number = 0;
   @State ambientBreath: boolean = false;
   @State contentOpacity: number = 0;
@@ -83,6 +97,7 @@ export struct TorrentListPage {
   private pollingTimer: number = -1;
 
   aboutToAppear(): void {
+    this.initMediaPreferences();
     this.refreshData(false);
     this.refreshCategories();
     this.refreshTags();
@@ -92,6 +107,86 @@ export struct TorrentListPage {
       this.contentOffsetY = 0;
     });
     this.ambientBreath = true;
+  }
+
+  private async initMediaPreferences(): Promise<void> {
+    this.viewMode = await PreferencesStore.getInstance().loadDownloadViewMode();
+    await TmdbService.getInstance().ensureInitialized();
+    this.tmdbVersion += 1;
+    this.prefetchTmdbForVisible();
+  }
+
+  private toggleViewMode(): void {
+    this.viewMode = this.viewMode === 'media' ? 'classic' : 'media';
+    PreferencesStore.getInstance().saveDownloadViewMode(this.viewMode);
+    if (this.viewMode === 'media') {
+      this.prefetchTmdbForVisible();
+    }
+  }
+
+  private getVisibleMediaUnits(): MediaDisplayUnit[] {
+    return MediaGroupAggregator.groupTorrents(this.getVisibleTorrents());
+  }
+
+  private prefetchTmdbForVisible(): void {
+    if (this.viewMode !== 'media' || this.torrents.length === 0) {
+      return;
+    }
+    const units: MediaDisplayUnit[] = this.getVisibleMediaUnits();
+    TmdbService.getInstance().prefetchUnits(units, () => {
+      this.tmdbVersion += 1;
+    });
+  }
+
+  private getTmdbMetaForUnit(unit: MediaDisplayUnit): TmdbMetadata | null {
+    const tmdb: TmdbService = TmdbService.getInstance();
+    const primary: TmdbMetadata | null = tmdb.getCachedMeta(unit.primaryMeta.getTmdbCacheKey());
+    if (primary !== null) {
+      return primary;
+    }
+    if (unit.torrents.length > 0) {
+      return tmdb.getCachedMeta(`manual:${unit.torrents[0].hash}`);
+    }
+    return null;
+  }
+
+  private getTmdbPosterForUnit(unit: MediaDisplayUnit): string {
+    return TmdbService.getInstance().buildPosterUrl(this.getTmdbMetaForUnit(unit));
+  }
+
+  private getTmdbTitleForUnit(unit: MediaDisplayUnit): string {
+    const meta: TmdbMetadata | null = this.getTmdbMetaForUnit(unit);
+    return meta !== null ? meta.title : '';
+  }
+
+  private getTmdbRatingForUnit(unit: MediaDisplayUnit): number {
+    const meta: TmdbMetadata | null = this.getTmdbMetaForUnit(unit);
+    return meta !== null ? meta.voteAverage : 0;
+  }
+
+  private getTmdbYearForUnit(unit: MediaDisplayUnit): string {
+    const meta: TmdbMetadata | null = this.getTmdbMetaForUnit(unit);
+    return meta !== null ? meta.releaseYear : '';
+  }
+
+  private getMediaUnitRenderKey(unit: MediaDisplayUnit): string {
+    const pct: number = Math.round(unit.avgProgress * 100);
+    return `${unit.unitKey}_${unit.torrents.length}_${pct}_${unit.totalDlSpeed}_${unit.totalUpSpeed}_${unit.completedCount}_${this.tmdbVersion}`;
+  }
+
+  private async handleToggleGroupPause(hashes: string[], shouldResume: boolean): Promise<void> {
+    if (hashes.length === 0) {
+      return;
+    }
+    const ok: boolean = shouldResume
+      ? await this.service.resumeTorrents(hashes)
+      : await this.service.pauseTorrents(hashes);
+    this.actionMessage = ok
+      ? (shouldResume ? `已继续 ${hashes.length} 集任务` : `已暂停 ${hashes.length} 集任务`)
+      : '剧集组操作失败';
+    if (ok) {
+      await this.refreshData(false);
+    }
   }
 
   private triggerHaptic(): void {
@@ -106,8 +201,38 @@ export struct TorrentListPage {
   private onAnySheetChanged(): void {
     const anyOpen: boolean = this.showBulkActionSheet || this.showCategoryMgmtSheet ||
       this.showSetCategorySheet || this.showTagMgmtSheet || this.showSetTagSheet ||
-      this.showShareLimitSheet || this.showBatchTrackerSheet;
+      this.showShareLimitSheet || this.showBatchTrackerSheet || this.showManualMatchSheet;
     AppStorage.setOrCreate('showRootTabBar', !anyOpen);
+  }
+
+  private openManualPosterMatch(torrent: TorrentInfo): void {
+    const parsed: ParsedMediaMeta = MediaTitleParser.parse(torrent.name);
+    let key: string = parsed.getTmdbCacheKey();
+    if (key.length === 0) {
+      key = `manual:${torrent.hash}`;
+    }
+    this.manualMatchCacheKey = key;
+    this.manualMatchQuery = parsed.cleanTitle.length > 0 ? parsed.cleanTitle : torrent.name;
+    this.manualMatchResults = [];
+    this.showManualMatchSheet = true;
+    this.runManualPosterSearch();
+  }
+
+  private async runManualPosterSearch(): Promise<void> {
+    const q: string = this.manualMatchQuery.trim();
+    if (q.length === 0 || this.isSearchingManualMatch) {
+      return;
+    }
+    this.isSearchingManualMatch = true;
+    this.manualMatchResults = await TmdbService.getInstance().searchManualCandidates(q);
+    this.isSearchingManualMatch = false;
+  }
+
+  private async handleSelectManualPoster(candidate: TmdbMetadata): Promise<void> {
+    await TmdbService.getInstance().applyManualMatch(this.manualMatchCacheKey, candidate);
+    this.showManualMatchSheet = false;
+    this.tmdbVersion += 1;
+    this.actionMessage = `已锁定「${candidate.title}」（${candidate.getSourceBadge()}）`;
   }
 
   private onScrollToTopRequested(): void {
@@ -218,6 +343,7 @@ export struct TorrentListPage {
       this.torrents = await this.service.fetchTorrentList();
       this.trimSelection();
       this.syncActiveDetailHash();
+      this.prefetchTmdbForVisible();
     } finally {
       const shouldRefreshAgain: boolean = this.hasQueuedRefresh;
       const nextRefreshFromPull: boolean = this.queuedRefreshFromPull;
@@ -918,6 +1044,68 @@ export struct TorrentListPage {
             ListItem() {
               this.loadingQueueSection()
             }
+          } else if (this.viewMode === 'media') {
+            ForEach(this.getVisibleMediaUnits(), (unit: MediaDisplayUnit) => {
+              if (unit.isSeriesGroup) {
+                ListItem() {
+                  MediaSeriesGroupCard({
+                    unit: unit,
+                    posterUrl: this.getTmdbPosterForUnit(unit),
+                    tmdbTitle: this.getTmdbTitleForUnit(unit),
+                    tmdbRating: this.getTmdbRatingForUnit(unit),
+                    activeDetailHash: this.activeDetailHash,
+                    onOpenEpisode: (hash: string) => {
+                      this.openTorrent(hash);
+                    },
+                    onToggleSelectEpisode: (hash: string) => {
+                      this.toggleSelection(hash);
+                    },
+                    onToggleGroupPause: (hashes: string[], shouldResume: boolean) => {
+                      this.handleToggleGroupPause(hashes, shouldResume);
+                    }
+                  })
+                }
+              } else {
+                ListItem() {
+                  Column() {
+                    MediaTorrentCard({
+                      torrent: unit.torrents[0],
+                      meta: unit.primaryMeta,
+                      posterUrl: this.getTmdbPosterForUnit(unit),
+                      tmdbTitle: this.getTmdbTitleForUnit(unit),
+                      tmdbRating: this.getTmdbRatingForUnit(unit),
+                      tmdbYear: this.getTmdbYearForUnit(unit),
+                      onItemClick: (hash: string) => {
+                        this.openTorrent(hash);
+                      },
+                      onToggleSelect: (hash: string) => {
+                        this.toggleSelection(hash);
+                      }
+                    })
+                    .bindContextMenu(this.torrentContextMenu(unit.torrents[0]), ResponseType.LongPress, {
+                      onAppear: () => {
+                        this.isContextMenuOpen = true;
+                      },
+                      onDisappear: () => {
+                        this.isContextMenuOpen = false;
+                      }
+                    })
+                  }
+                  .borderRadius(20)
+                  .border({
+                    width: TpBreakpoint.isWide(this.windowBreakpoint) && this.activeDetailHash === unit.torrents[0].hash ? 1.5 : 0,
+                    color: $r('app.color.accent_color')
+                  })
+                }
+                .swipeAction({
+                  end: {
+                    builder: () => {
+                      this.swipeActionButtons(unit.torrents[0]);
+                    }
+                  }
+                })
+              }
+            }, (unit: MediaDisplayUnit) => this.getMediaUnitRenderKey(unit))
           } else {
             ForEach(this.getVisibleTorrents(), (torrent: TorrentInfo) => {
               ListItem() {
@@ -1086,7 +1274,8 @@ export struct TorrentListPage {
         .opacity(this.contentOpacity)
         .translate({ y: this.contentOffsetY })
         .blur(this.showBulkActionSheet || this.showCategoryMgmtSheet || this.showSetCategorySheet ||
-          this.showTagMgmtSheet || this.showSetTagSheet || this.showShareLimitSheet || this.showBatchTrackerSheet ? 16 : 0)
+          this.showTagMgmtSheet || this.showSetTagSheet || this.showShareLimitSheet ||
+          this.showBatchTrackerSheet || this.showManualMatchSheet ? 16 : 0)
         .animation({ duration: 220, curve: Curve.EaseOut })
       } else {
         Column() {
@@ -1097,7 +1286,8 @@ export struct TorrentListPage {
         .opacity(this.contentOpacity)
         .translate({ y: this.contentOffsetY })
         .blur(this.showBulkActionSheet || this.showCategoryMgmtSheet || this.showSetCategorySheet ||
-          this.showTagMgmtSheet || this.showSetTagSheet || this.showShareLimitSheet || this.showBatchTrackerSheet ? 16 : 0)
+          this.showTagMgmtSheet || this.showSetTagSheet || this.showShareLimitSheet ||
+          this.showBatchTrackerSheet || this.showManualMatchSheet ? 16 : 0)
         .animation({ duration: 220, curve: Curve.EaseOut })
       }
 
@@ -1121,6 +1311,9 @@ export struct TorrentListPage {
       }
       if (this.showBatchTrackerSheet) {
         this.batchTrackerSheet()
+      }
+      if (this.showManualMatchSheet) {
+        this.manualPosterMatchSheet()
       }
     }
     .width('100%')
@@ -1264,6 +1457,8 @@ export struct TorrentListPage {
         .onClick(() => { this.handleQuickToggleTorrent(torrent); })
       MenuItem({ content: '查看任务详情' })
         .onClick(() => { this.openTorrent(torrent.hash); })
+      MenuItem({ content: '手动匹配海报' })
+        .onClick(() => { this.openManualPosterMatch(torrent); })
       MenuItem({ content: '重新汇报 Tracker' })
         .onClick(() => { this.handleQuickReannounce(torrent); })
       MenuItem({ content: '强制校验文件' })
@@ -1285,6 +1480,27 @@ export struct TorrentListPage {
     Row({ space: 8 }) {
       Text('下载管理').fontSize(26).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).layoutWeight(1)
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).letterSpacing(-0.4)
+      Row({ space: 4 }) {
+        SymbolGlyph(this.viewMode === 'media' ? $r('sys.symbol.play_fill') : $r('sys.symbol.doc_text'))
+          .fontSize(12)
+          .fontColor([this.viewMode === 'media' ? $r('app.color.accent_color') : $r('app.color.text_primary')])
+          .symbolEffect(new BounceSymbolEffect(EffectScope.WHOLE, EffectDirection.UP), this.viewIconTick)
+        Text(this.viewMode === 'media' ? '影视' : '列表')
+          .fontSize(12).fontWeight(FontWeight.Medium)
+          .fontColor(this.viewMode === 'media' ? $r('app.color.accent_color') : $r('app.color.text_primary'))
+      }
+      .padding({ left: 10, right: 10 }).height(32)
+      .backgroundColor(this.viewMode === 'media' ? $r('app.color.dashboard_surface_info') : $r('app.color.card_background'))
+      .borderRadius(999)
+      .border({ width: 1, color: this.viewMode === 'media' ? $r('app.color.accent_color') : $r('app.color.dashboard_border') })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+      .onClick(() => {
+        this.triggerHaptic();
+        this.viewIconTick += 1;
+        this.getUIContext().animateTo({ curve: curves.springMotion(0.34, 0.84) }, () => {
+          this.toggleViewMode();
+        });
+      })
       Row({ space: 5 }) {
         SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
           .fontSize(14)
@@ -2635,6 +2851,123 @@ export struct TorrentListPage {
           .onClick(() => {
             this.handleBatchTrackerSubmit();
           })
+      }
+      .width('100%')
+    }
+  }
+
+  @Builder
+  manualPosterMatchSheet() {
+    FloatingBottomSheet({
+      onDismiss: () => {
+        this.showManualMatchSheet = false;
+      }
+    }) {
+      Column({ space: 12 }) {
+        Row() {
+          Text('手动匹配影视海报')
+            .fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+          Blank()
+          Text('关闭').fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_secondary'))
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .backgroundColor($r('app.color.modal_input_bg')).borderRadius(999)
+            .onClick(() => {
+              this.showManualMatchSheet = false;
+            })
+        }.width('100%')
+
+        Row({ space: 8 }) {
+          TextInput({ placeholder: '输入片名（支持中英文）跨源搜索', text: this.manualMatchQuery })
+            .layoutWeight(1)
+            .height(40)
+            .borderRadius(12)
+            .backgroundColor($r('app.color.modal_input_bg'))
+            .border({ width: 1, color: $r('app.color.dashboard_border') })
+            .fontColor($r('app.color.text_primary'))
+            .onChange((val: string) => {
+              this.manualMatchQuery = val;
+            })
+            .onSubmit(() => {
+              this.runManualPosterSearch();
+            })
+
+          Button(this.isSearchingManualMatch ? '搜索中' : '搜索')
+            .height(40)
+            .fontSize(13)
+            .fontColor(Color.White)
+            .backgroundColor($r('app.color.accent_color'))
+            .borderRadius(12)
+            .padding({ left: 16, right: 16 })
+            .enabled(!this.isSearchingManualMatch)
+            .onClick(() => {
+              this.runManualPosterSearch();
+            })
+        }.width('100%')
+
+        if (this.isSearchingManualMatch) {
+          Row({ space: 8 }) {
+            LoadingProgress().width(20).height(20).color($r('app.color.accent_color'))
+            Text('正在并发检索豆瓣 / Bangumi / TMDB / 欧美源…')
+              .fontSize(12).fontColor($r('app.color.text_secondary'))
+          }.width('100%').justifyContent(FlexAlign.Center).padding({ top: 24, bottom: 24 })
+        } else if (this.manualMatchResults.length === 0) {
+          Text('未找到匹配结果，可尝试精简片名或切换中英文关键词')
+            .fontSize(12).fontColor($r('app.color.text_secondary')).padding({ top: 24, bottom: 24 })
+        } else {
+          Scroll() {
+            Column({ space: 8 }) {
+              ForEach(this.manualMatchResults, (item: TmdbMetadata, idx?: number) => {
+                Row({ space: 10 }) {
+                  Column({ space: 3 }) {
+                    Row({ space: 6 }) {
+                      Text(item.getSourceBadge())
+                        .fontSize(10)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor($r('app.color.accent_color'))
+                        .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                        .backgroundColor($r('app.color.dashboard_surface_info'))
+                        .borderRadius(6)
+
+                      Text(item.title)
+                        .fontSize(13)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor($r('app.color.text_primary'))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1)
+                    }.width('100%')
+
+                    Text(`${item.releaseYear.length > 0 ? item.releaseYear : '未知年份'}${item.voteAverage > 0 ? ' · ★ ' + item.voteAverage.toFixed(1) : ''}${item.originalTitle.length > 0 && item.originalTitle !== item.title ? ' · ' + item.originalTitle : ''}`)
+                      .fontSize(11)
+                      .fontColor($r('app.color.text_secondary'))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+
+                  Text('选用')
+                    .fontSize(11)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(Color.White)
+                    .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                    .backgroundColor($r('app.color.accent_color'))
+                    .borderRadius(999)
+                }
+                .width('100%')
+                .padding(10)
+                .backgroundColor($r('app.color.modal_input_bg'))
+                .border({ width: 1, color: $r('app.color.dashboard_border_soft') })
+                .borderRadius(12)
+                .onClick(() => {
+                  this.handleSelectManualPoster(item);
+                })
+              }, (item: TmdbMetadata, idx?: number) => `${item.source}_${item.tmdbId}_${idx ?? 0}`)
+            }.width('100%')
+          }
+          .constraintSize({ maxHeight: 300 }).scrollBar(BarState.Off)
+        }
       }
       .width('100%')
     }
