@@ -21,7 +21,7 @@ export class TpBreakpoint {
   }
 
   static isTabletRail(breakpoint: string): boolean {
-    return breakpoint === TpBreakpoint.LG;
+    return breakpoint === TpBreakpoint.MD || breakpoint === TpBreakpoint.LG;
   }
 
   static resolveGridColumns(breakpoint: string, smCols: number, mdCols: number, lgCols: number): number {

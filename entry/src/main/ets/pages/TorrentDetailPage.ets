@@ -31,9 +31,11 @@ export struct TorrentDetailPage {
   private service: QbittorrentService = AppService.getService();
   @StorageLink('isAppForeground') @Watch('onPollingConfigChanged') isAppForeground: boolean = true;
   @StorageLink('pollingInterval') @Watch('onPollingConfigChanged') pollingInterval: number = AppConstants.DEFAULT_POLLING_INTERVAL;
+  @StorageLink('rootTabBarReserveHeight') rootTabBarReserveHeight: number = 0;
   @StorageProp('topAvoidHeight') topAvoidHeight: number = 48;
   @Prop @Watch('onTorrentHashChanged') torrentHash: string = '';
   @Prop isEmbeddedPane: boolean = false;
+  onDeleted: () => void = () => {};
   @State torrentInfo: TorrentInfo = new TorrentInfo();
   @State files: TorrentFile[] = [];
   @State pieceStates: number[] = [];
@@ -47,25 +49,25 @@ export struct TorrentDetailPage {
   @State isLoading: boolean = false;
   @State isPullRefreshing: boolean = false;
   @State actionMessage: string = '';
-  @State pendingDeleteMode: string = '';
+  @State @Watch('onEmbeddedModalChanged') pendingDeleteMode: string = '';
   @State isActionPending: boolean = false;
-  @State pendingFilePriorityIndex: number = -1;
-  @State showSpeedLimitSheet: boolean = false;
+  @State @Watch('onEmbeddedModalChanged') pendingFilePriorityIndex: number = -1;
+  @State @Watch('onEmbeddedModalChanged') showSpeedLimitSheet: boolean = false;
   @State speedLimitDlInput: string = '';
   @State speedLimitUlInput: string = '';
   @State isSettingSpeedLimit: boolean = false;
-  @State showRenameSheet: boolean = false;
+  @State @Watch('onEmbeddedModalChanged') showRenameSheet: boolean = false;
   @State renameInput: string = '';
   @State isRenaming: boolean = false;
-  @State showLocationSheet: boolean = false;
+  @State @Watch('onEmbeddedModalChanged') showLocationSheet: boolean = false;
   @State locationInput: string = '';
   @State isMovingLocation: boolean = false;
-  @State showAddTrackerSheet: boolean = false;
+  @State @Watch('onEmbeddedModalChanged') showAddTrackerSheet: boolean = false;
   @State newTrackerUrlsInput: string = '';
   @State isSavingTracker: boolean = false;
-  @State editingTrackerOrigUrl: string = '';
+  @State @Watch('onEmbeddedModalChanged') editingTrackerOrigUrl: string = '';
   @State editingTrackerNewUrl: string = '';
-  @State showShareLimitSheet: boolean = false;
+  @State @Watch('onEmbeddedModalChanged') showShareLimitSheet: boolean = false;
   @State shareRatioInput: string = '';
   @State shareTimeInput: string = '';
   @State isSavingShareLimit: boolean = false;
@@ -96,6 +98,16 @@ export struct TorrentDetailPage {
     this.ambientBreath = true;
   }
 
+  private onEmbeddedModalChanged(): void {
+    if (!this.isEmbeddedPane) {
+      return;
+    }
+    const anyModalOpen: boolean = this.pendingDeleteMode.length > 0 || this.pendingFilePriorityIndex >= 0 ||
+      this.showSpeedLimitSheet || this.showRenameSheet || this.showLocationSheet ||
+      this.showAddTrackerSheet || this.editingTrackerOrigUrl.length > 0 || this.showShareLimitSheet;
+    AppStorage.setOrCreate('showRootTabBar', !anyModalOpen);
+  }
+
   private onTorrentHashChanged(): void {
     if (this.torrentHash.length === 0) {
       return;
@@ -119,6 +131,9 @@ export struct TorrentDetailPage {
     if (this.actionMessageTimer !== -1) {
       clearTimeout(this.actionMessageTimer);
       this.actionMessageTimer = -1;
+    }
+    if (this.isEmbeddedPane) {
+      AppStorage.setOrCreate('showRootTabBar', true);
     }
   }
 
@@ -583,7 +598,11 @@ export struct TorrentDetailPage {
       const success = await this.service.deleteTorrents([this.torrentHash], deleteFiles);
       if (success) {
         this.notifyTorrentListRefresh();
-        this.pathStack.pop();
+        if (this.isEmbeddedPane) {
+          this.onDeleted();
+        } else {
+          this.pathStack.pop();
+        }
         return;
       }
       this.showActionMessage(deleteFiles ? '删除任务和文件失败' : '删除失败');
@@ -801,7 +820,7 @@ export struct TorrentDetailPage {
                 this.trackersSection()
               }
               Blank()
-                .height(114)
+                .height(this.isEmbeddedPane ? this.rootTabBarReserveHeight + 24 : 114)
             }
             .width('100%')
           }
@@ -817,7 +836,7 @@ export struct TorrentDetailPage {
       }
       .width('100%')
       .height('100%')
-      .padding({ left: 16, right: 16, top: this.isEmbeddedPane ? this.topAvoidHeight + 8 : this.topAvoidHeight + 10, bottom: 0 })
+      .padding({ left: 16, right: 16, top: this.topAvoidHeight + 10, bottom: 0 })
       .opacity(this.contentOpacity)
       .translate({ y: this.contentOffsetY })
       .blur(this.pendingDeleteMode.length > 0 || this.pendingFilePriorityIndex >= 0 ||
@@ -825,7 +844,9 @@ export struct TorrentDetailPage {
         this.showAddTrackerSheet || this.editingTrackerOrigUrl.length > 0 || this.showShareLimitSheet ? 16 : 0)
       .animation({ duration: 220, curve: Curve.EaseOut })
 
-      this.bottomActionBar()
+      if (!this.isEmbeddedPane) {
+        this.bottomActionBar()
+      }
 
       if (this.pendingDeleteMode.length > 0) {
         this.deleteConfirmDialog()
@@ -910,17 +931,57 @@ export struct TorrentDetailPage {
         this.pathStack.pop();
       }
     }) {
-      Row({ space: 5 }) {
-        Image($r('app.media.tp_announce')).width(13).height(13)
-        Text('汇报').fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
+      Row({ space: 6 }) {
+        if (this.isEmbeddedPane) {
+          Row({ space: 4 }) {
+            SymbolGlyph(this.torrentInfo.isPaused() ? $r('sys.symbol.play_fill') : $r('sys.symbol.pause_fill'))
+              .fontSize(12)
+              .fontColor([Color.White])
+            Text(this.torrentInfo.isPaused() ? '恢复' : '暂停')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+          }
+          .height(30).padding({ left: 12, right: 12 }).borderRadius(99)
+          .backgroundColor($r('app.color.accent_color'))
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+          .onClick(() => {
+            this.triggerHaptic('haptic.effect.soft');
+            this.handlePrimaryAction();
+          })
+        }
+
+        Row({ space: 5 }) {
+          Image($r('app.media.tp_announce')).width(13).height(13)
+          Text('汇报').fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
+        }
+        .height(30).padding({ left: 12, right: 12 }).borderRadius(99)
+        .backgroundColor($r('app.color.dashboard_surface_info'))
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+        .onClick(() => {
+          this.triggerHaptic('haptic.effect.soft');
+          this.handleReannounce();
+        })
+
+        if (this.isEmbeddedPane) {
+          Row({ space: 4 }) {
+            SymbolGlyph($r('sys.symbol.trash'))
+              .fontSize(12)
+              .fontColor([$r('app.color.error_color')])
+            Text('删除')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.error_color'))
+          }
+          .height(30).padding({ left: 10, right: 11 }).borderRadius(99)
+          .backgroundColor($r('app.color.dashboard_surface_danger'))
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+          .onClick(() => {
+            this.triggerHaptic('haptic.effect.soft');
+            this.requestDelete();
+          })
+        }
       }
-      .height(30).padding({ left: 12, right: 12 }).borderRadius(99)
-      .backgroundColor($r('app.color.dashboard_surface_info'))
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-      .onClick(() => {
-        this.triggerHaptic('haptic.effect.soft');
-        this.handleReannounce();
-      })
     }
   }
 

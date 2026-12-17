@@ -156,6 +156,9 @@ export struct DashboardPage {
   }
 
   private startHoldingHandMonitoring(): void {
+    if (!canIUse('SystemCapability.MultimodalAwareness.Motion') || TpBreakpoint.isWide(this.windowBreakpoint)) {
+      return;
+    }
     try {
       motion.on('holdingHandChanged', this.holdingHandChangedCallback);
       hilog.info(AppConstants.LOG_DOMAIN, AppConstants.LOG_TAG, 'Holding hand monitoring started');
@@ -1231,8 +1234,8 @@ export struct DashboardPage {
 
   @Builder
   bentoGrid() {
-    Column({ space: 9 }) {
-      Row({ space: 10 }) {
+    GridRow({ columns: { sm: 2, md: 4, lg: 4 }, gutter: { x: 10, y: 9 } }) {
+      GridCol({ span: 1 }) {
         Column({ space: 4 }) {
           Row({ space: 6 }) {
             Image($r('app.media.tp_down')).width(7).height(7)
@@ -1246,7 +1249,7 @@ export struct DashboardPage {
             .fontSize(11).fontColor($r('app.color.text_hint'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         }
-        .layoutWeight(1).height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
+        .width('100%').height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
         .justifyContent(FlexAlign.Center)
         .backgroundColor($r('app.color.card_background')).borderRadius(20)
         .border({ width: 1, color: $r('app.color.dashboard_border') })
@@ -1255,7 +1258,9 @@ export struct DashboardPage {
             .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
             .buildEffect()
         )
+      }
 
+      GridCol({ span: 1 }) {
         Column({ space: 4 }) {
           Row({ space: 6 }) {
             Image($r('app.media.tp_up')).width(7).height(7)
@@ -1269,7 +1274,7 @@ export struct DashboardPage {
             .fontSize(11).fontColor($r('app.color.text_hint'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         }
-        .layoutWeight(1).height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
+        .width('100%').height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
         .justifyContent(FlexAlign.Center)
         .backgroundColor($r('app.color.card_background')).borderRadius(20)
         .border({ width: 1, color: $r('app.color.dashboard_border') })
@@ -1279,9 +1284,8 @@ export struct DashboardPage {
             .buildEffect()
         )
       }
-      .width('100%')
 
-      Row({ space: 10 }) {
+      GridCol({ span: 1 }) {
         Column({ space: 4 }) {
           Row({ space: 6 }) {
             Image($r('app.media.tp_tasks')).width(7).height(7)
@@ -1295,7 +1299,7 @@ export struct DashboardPage {
             .fontSize(11).fontColor($r('app.color.text_hint'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         }
-        .layoutWeight(1).height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
+        .width('100%').height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
         .justifyContent(FlexAlign.Center)
         .backgroundColor($r('app.color.card_background')).borderRadius(20)
         .border({ width: 1, color: $r('app.color.dashboard_border') })
@@ -1304,7 +1308,9 @@ export struct DashboardPage {
             .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
             .buildEffect()
         )
+      }
 
+      GridCol({ span: 1 }) {
         Column({ space: 4 }) {
           Row({ space: 6 }) {
             Image($r('app.media.tp_dht')).width(7).height(7)
@@ -1318,7 +1324,7 @@ export struct DashboardPage {
             .fontSize(11).fontColor($r('app.color.text_hint'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         }
-        .layoutWeight(1).height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
+        .width('100%').height(84).padding({ left: 14, right: 10 }).alignItems(HorizontalAlign.Start)
         .justifyContent(FlexAlign.Center)
         .backgroundColor($r('app.color.card_background')).borderRadius(20)
         .border({ width: 1, color: $r('app.color.dashboard_border') })
@@ -1328,7 +1334,6 @@ export struct DashboardPage {
             .buildEffect()
         )
       }
-      .width('100%')
     }
     .width('100%')
     .opacity(this.bentoOpacity)

@@ -458,7 +458,7 @@ export default function localUnitTest() {
       expect(TpBreakpoint.isWide('lg')).assertTrue();
 
       expect(TpBreakpoint.isTabletRail('sm')).assertFalse();
-      expect(TpBreakpoint.isTabletRail('md')).assertFalse();
+      expect(TpBreakpoint.isTabletRail('md')).assertTrue();
       expect(TpBreakpoint.isTabletRail('lg')).assertTrue();
 
       expect(TpBreakpoint.resolveGridColumns('sm', 1, 2, 4)).assertEqual(1);
