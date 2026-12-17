@@ -535,6 +535,31 @@ export class PreferencesStore {
     }
   }
 
+  async saveLiveProgressEnabled(enabled: boolean): Promise<void> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return;
+    }
+    try {
+      await this.prefs.put('live_progress_enabled', enabled);
+      await this.prefs.flush();
+    } catch (err) {
+      Logger.error('Failed to save live_progress_enabled: ' + JSON.stringify(err));
+    }
+  }
+
+  async loadLiveProgressEnabled(): Promise<boolean> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return true;
+    }
+    try {
+      return await this.prefs.get('live_progress_enabled', true) as boolean;
+    } catch (err) {
+      return true;
+    }
+  }
+
   async saveTmdbConfig(config: TmdbConfig): Promise<void> {
     await this.waitForInit();
     if (this.prefs === null) {

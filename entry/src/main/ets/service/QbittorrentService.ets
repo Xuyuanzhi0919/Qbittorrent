@@ -24,6 +24,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppConstants } from '../common/constants/AppConstants';
 import { notificationManager } from '@kit.NotificationKit';
 import { WidgetDataHelper } from '../widget/WidgetDataHelper';
+import { LiveDownloadService } from './LiveDownloadService';
 
 export class TorrentFilter {
   static readonly ALL: string = 'all';
@@ -212,6 +213,7 @@ export class QbittorrentService {
     WidgetDataHelper.pushSnapshotToAllForms(
       WidgetDataHelper.buildSnapshot(this.lastSyncedTransferInfo, torrents)
     );
+    LiveDownloadService.getInstance().syncTorrents(torrents);
   }
 
   private async publishCompletionNotification(torrent: TorrentInfo): Promise<void> {

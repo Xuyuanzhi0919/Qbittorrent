@@ -12,9 +12,11 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppConstants } from '../common/constants/AppConstants';
 import { PreferencesStore } from '../store/PreferencesStore';
 import { AppLockService } from '../service/AppLockService';
+import { DownloadTemplate } from '../model/DownloadTemplate';
+import { TorrentInfo } from '../model/TorrentInfo';
 import { curves, window } from '@kit.ArkUI';
 import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
-import { TpBreakpoint, TpHaptics } from '../ui';
+import { FloatingBottomSheet, TpBreakpoint, TpHaptics, TpToastBanner } from '../ui';
 
 // 全局服务实例
 export class AppService {
@@ -64,6 +66,7 @@ struct Index {
   @StorageLink('showRootTabBar') showRootTabBar: boolean = true;
   @StorageLink('incomingUriToken') @Watch('onIncomingUriReceived') incomingUriToken: number = 0;
   @StorageLink('widgetNavToken') @Watch('onWidgetNavReceived') widgetNavToken: number = 0;
+  @StorageLink('widgetQuickActionToken') @Watch('onWidgetQuickActionReceived') widgetQuickActionToken: number = 0;
   @StorageLink('foregroundResumeToken') @Watch('onForegroundResumed') foregroundResumeToken: number = 0;
   @StorageLink('appLockEnabled') appLockEnabled: boolean = false;
   @StorageProp('windowBreakpoint') @Watch('onBreakpointChanged') windowBreakpoint: string = TpBreakpoint.SM;
@@ -72,6 +75,14 @@ struct Index {
   @State isAuthenticatingLock: boolean = false;
   @State isLoading: boolean = true;
   @State bottomAvoidHeight: number = 0;
+  @State showQuickDropSheet: boolean = false;
+  @State quickDropUri: string = '';
+  @State quickDropDisplayName: string = '';
+  @State quickDropTemplates: DownloadTemplate[] = [];
+  @State selectedQuickTemplateId: string = '';
+  @State isPushingQuickDrop: boolean = false;
+  @State rootToastMessage: string = '';
+  private rootToastTimer: number = -1;
   private tabsController: HdsTabsController = new HdsTabsController();
   aboutToAppear(): void {
     AppStorage.setOrCreate('isConnected', false);
@@ -87,6 +98,8 @@ struct Index {
     AppStorage.setOrCreate('incomingUriToken', 0);
     AppStorage.setOrCreate('pendingWidgetTargetPage', '');
     AppStorage.setOrCreate('widgetNavToken', 0);
+    AppStorage.setOrCreate('pendingWidgetQuickAction', '');
+    AppStorage.setOrCreate('widgetQuickActionToken', 0);
     AppStorage.setOrCreate('lastBackgroundTime', 0);
     AppStorage.setOrCreate('foregroundResumeToken', 0);
     AppStorage.setOrCreate('appLockEnabled', false);
@@ -156,6 +169,7 @@ struct Index {
     } else {
       this.openAddTorrentIfIncomingUri();
       this.openWidgetTargetIfPending();
+      this.executeWidgetQuickActionIfPending();
     }
   }
 
@@ -184,6 +198,67 @@ struct Index {
       });
       this.openAddTorrentIfIncomingUri();
       this.openWidgetTargetIfPending();
+      this.executeWidgetQuickActionIfPending();
+    }
+  }
+
+  private showRootToast(message: string): void {
+    this.rootToastMessage = message;
+    if (this.rootToastTimer !== -1) {
+      clearTimeout(this.rootToastTimer);
+    }
+    this.rootToastTimer = setTimeout(() => {
+      this.rootToastMessage = '';
+      this.rootToastTimer = -1;
+    }, 2200);
+  }
+
+  private onWidgetQuickActionReceived(): void {
+    this.executeWidgetQuickActionIfPending();
+  }
+
+  private async executeWidgetQuickActionIfPending(): Promise<void> {
+    if (this.isLoading || !this.isConnected || this.isAppLocked) {
+      return;
+    }
+    const raw: Object | undefined = AppStorage.get('pendingWidgetQuickAction');
+    if (typeof raw !== 'string' || raw.length === 0) {
+      return;
+    }
+    AppStorage.setOrCreate('pendingWidgetQuickAction', '');
+    const service: QbittorrentService = AppService.getService();
+    if (raw === 'toggleAltSpeed') {
+      const res = await service.toggleSpeedLimitsModeWithResult();
+      if (res.success) {
+        const enabled: boolean = await service.fetchSpeedLimitsMode();
+        this.showRootToast(enabled ? '已开启备用限速（龟速模式）' : '已恢复全速下载');
+        AppStorage.setOrCreate('torrentListRefreshToken', Date.now());
+      } else {
+        this.showRootToast('切换限速模式失败');
+      }
+      return;
+    }
+    if (raw === 'togglePauseAll') {
+      const list: TorrentInfo[] = await service.fetchTorrentList();
+      const activeHashes: string[] = [];
+      const pausedHashes: string[] = [];
+      for (let i: number = 0; i < list.length; i++) {
+        if (list[i].isPaused()) {
+          pausedHashes.push(list[i].hash);
+        } else if (list[i].isDownloading()) {
+          activeHashes.push(list[i].hash);
+        }
+      }
+      if (activeHashes.length > 0) {
+        const ok: boolean = await service.pauseTorrents(activeHashes);
+        this.showRootToast(ok ? `已暂停 ${activeHashes.length} 个下载任务` : '暂停任务失败');
+      } else if (pausedHashes.length > 0) {
+        const ok: boolean = await service.resumeTorrents(pausedHashes);
+        this.showRootToast(ok ? `已继续 ${pausedHashes.length} 个暂停任务` : '继续任务失败');
+      } else {
+        this.showRootToast('当前无待切换状态的任务');
+      }
+      AppStorage.setOrCreate('torrentListRefreshToken', Date.now());
     }
   }
 
@@ -206,13 +281,77 @@ struct Index {
     this.openAddTorrentIfIncomingUri();
   }
 
-  private openAddTorrentIfIncomingUri(): void {
-    if (this.isLoading || !this.isConnected) {
+  private async openAddTorrentIfIncomingUri(): Promise<void> {
+    if (this.isLoading || !this.isConnected || this.isAppLocked) {
       return;
     }
     const raw: Object | undefined = AppStorage.get('pendingIncomingUri');
-    if (typeof raw === 'string' && raw.length > 0) {
+    if (typeof raw !== 'string' || raw.trim().length === 0) {
+      return;
+    }
+    const uri: string = raw.trim();
+    if (uri.startsWith('file://') || uri.startsWith('datashare://')) {
       AppService.pushPage('AddTorrent');
+      return;
+    }
+    AppStorage.setOrCreate('pendingIncomingUri', '');
+    this.quickDropUri = uri;
+    this.quickDropDisplayName = this.extractDisplayNameFromUri(uri);
+    this.quickDropTemplates = await PreferencesStore.getInstance().loadDownloadTemplates();
+    this.selectedQuickTemplateId = '';
+    this.showQuickDropSheet = true;
+    AppStorage.setOrCreate('showRootTabBar', false);
+  }
+
+  private extractDisplayNameFromUri(uri: string): string {
+    const dnMatch: RegExpMatchArray | null = uri.match(/[?&]dn=([^&]+)/i);
+    if (dnMatch !== null && dnMatch[1].length > 0) {
+      try {
+        return decodeURIComponent(dnMatch[1].replace(/\+/g, ' '));
+      } catch (_e) {
+        return dnMatch[1];
+      }
+    }
+    return uri.length > 64 ? `${uri.substring(0, 64)}…` : uri;
+  }
+
+  private closeQuickDropSheet(): void {
+    this.showQuickDropSheet = false;
+    this.quickDropUri = '';
+    AppStorage.setOrCreate('showRootTabBar', true);
+  }
+
+  private async handleQuickDropPush(): Promise<void> {
+    if (this.isPushingQuickDrop || this.quickDropUri.length === 0) {
+      return;
+    }
+    this.isPushingQuickDrop = true;
+    let chosen: DownloadTemplate | null = null;
+    for (let i: number = 0; i < this.quickDropTemplates.length; i++) {
+      if (this.quickDropTemplates[i].id === this.selectedQuickTemplateId) {
+        chosen = this.quickDropTemplates[i];
+        break;
+      }
+    }
+    const ok: boolean = await AppService.getService().addTorrent(
+      this.quickDropUri,
+      chosen !== null ? chosen.savePath : '',
+      chosen !== null ? chosen.category : '',
+      chosen !== null ? chosen.tags : '',
+      chosen !== null ? chosen.startPaused : false,
+      chosen !== null ? chosen.dlLimitKbs * 1024 : 0,
+      chosen !== null ? chosen.upLimitKbs * 1024 : 0,
+      chosen !== null ? chosen.ratioLimit : -2,
+      chosen !== null ? chosen.seedingTimeLimit : -2
+    );
+    this.isPushingQuickDrop = false;
+    this.closeQuickDropSheet();
+    if (ok) {
+      TpHaptics.medium();
+      this.showRootToast(chosen !== null ? `已按「${chosen.name}」推送到 NAS` : '已极速推送到 NAS');
+      AppStorage.setOrCreate('torrentListRefreshToken', Date.now());
+    } else {
+      this.showRootToast('推送失败，请检查服务器连接');
     }
   }
 
@@ -379,6 +518,120 @@ struct Index {
         })
         .backgroundColor($r('app.color.modal_surface_bg'))
         .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
+      }
+
+      if (this.showQuickDropSheet) {
+        FloatingBottomSheet({
+          onDismiss: () => {
+            if (!this.isPushingQuickDrop) {
+              this.closeQuickDropSheet();
+            }
+          }
+        }) {
+          Column({ space: 14 }) {
+            Row() {
+              Column({ space: 2 }) {
+                Text('1 秒极速投递到 NAS')
+                  .fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+                Text('已识别外部分享的磁力/种子链接')
+                  .fontSize(11).fontColor($r('app.color.text_hint'))
+              }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+
+              Text('关闭')
+                .fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_secondary'))
+                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                .backgroundColor($r('app.color.modal_input_bg')).borderRadius(999)
+                .onClick(() => {
+                  if (!this.isPushingQuickDrop) {
+                    this.closeQuickDropSheet();
+                  }
+                })
+            }.width('100%')
+
+            Text(this.quickDropDisplayName)
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.text_primary'))
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+              .padding(12)
+              .backgroundColor($r('app.color.modal_input_bg'))
+              .border({ width: 1, color: $r('app.color.dashboard_border_soft') })
+              .borderRadius(12)
+
+            if (this.quickDropTemplates.length > 0) {
+              Column({ space: 6 }) {
+                Text('选择下载模板（可选）').fontSize(11).fontColor($r('app.color.text_secondary')).width('100%')
+                Scroll() {
+                  Row({ space: 8 }) {
+                    Text('默认路径')
+                      .fontSize(12)
+                      .fontWeight(this.selectedQuickTemplateId === '' ? FontWeight.Bold : FontWeight.Medium)
+                      .fontColor(this.selectedQuickTemplateId === '' ? Color.White : $r('app.color.text_primary'))
+                      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                      .backgroundColor(this.selectedQuickTemplateId === '' ? $r('app.color.accent_color') : $r('app.color.modal_input_bg'))
+                      .borderRadius(999)
+                      .onClick(() => { this.selectedQuickTemplateId = ''; })
+
+                    ForEach(this.quickDropTemplates, (tpl: DownloadTemplate) => {
+                      Text(tpl.name)
+                        .fontSize(12)
+                        .fontWeight(this.selectedQuickTemplateId === tpl.id ? FontWeight.Bold : FontWeight.Medium)
+                        .fontColor(this.selectedQuickTemplateId === tpl.id ? Color.White : $r('app.color.text_primary'))
+                        .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                        .backgroundColor(this.selectedQuickTemplateId === tpl.id ? $r('app.color.accent_color') : $r('app.color.modal_input_bg'))
+                        .borderRadius(999)
+                        .onClick(() => { this.selectedQuickTemplateId = tpl.id; })
+                    }, (tpl: DownloadTemplate) => tpl.id)
+                  }
+                }
+                .scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%')
+              }.width('100%')
+            }
+
+            Row({ space: 10 }) {
+              Button('完整编辑')
+                .height(44)
+                .fontSize(13)
+                .fontColor($r('app.color.text_primary'))
+                .backgroundColor($r('app.color.modal_input_bg'))
+                .borderRadius(999)
+                .padding({ left: 18, right: 18 })
+                .enabled(!this.isPushingQuickDrop)
+                .onClick(() => {
+                  const uriCopy: string = this.quickDropUri;
+                  this.closeQuickDropSheet();
+                  AppStorage.setOrCreate('pendingIncomingUri', uriCopy);
+                  AppService.pushPage('AddTorrent');
+                })
+
+              Button(this.isPushingQuickDrop ? '推送中…' : '立即推送到 NAS')
+                .layoutWeight(1)
+                .height(44)
+                .fontSize(14)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(Color.White)
+                .backgroundColor($r('app.color.accent_color'))
+                .borderRadius(999)
+                .enabled(!this.isPushingQuickDrop)
+                .onClick(() => {
+                  this.handleQuickDropPush();
+                })
+            }.width('100%')
+          }.width('100%')
+        }
+      }
+
+      if (this.rootToastMessage.length > 0) {
+        Column() {
+          TpToastBanner({ message: this.rootToastMessage, bottomOffset: Math.max(24, this.bottomAvoidHeight) + 74 })
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.End)
+        .alignItems(HorizontalAlign.Center)
+        .hitTestBehavior(HitTestMode.None)
       }
     }
     .width('100%')

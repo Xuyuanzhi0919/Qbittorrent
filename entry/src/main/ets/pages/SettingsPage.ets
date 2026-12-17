@@ -26,6 +26,7 @@ import {
   TrackerHealthItem
 } from '../model/TrackerHealth';
 import { AppLockService } from '../service/AppLockService';
+import { LiveDownloadService } from '../service/LiveDownloadService';
 import { PreferencesStore } from '../store/PreferencesStore';
 import { AppConstants } from '../common/constants/AppConstants';
 import { AppService } from './Index';
@@ -119,6 +120,7 @@ export struct SettingsPage {
   @State isProbingServers: boolean = false;
   @StorageLink('appLockEnabled') appLockEnabled: boolean = false;
   @State isTogglingAppLock: boolean = false;
+  @State liveProgressEnabled: boolean = true;
   @State serverPrefsSummary: string = '定时限速排期 · 默认保存路径';
   @State isLoadingServerPrefs: boolean = false;
   @State isSavingServerPrefs: boolean = false;
@@ -158,6 +160,7 @@ export struct SettingsPage {
     this.pollingInterval = await store.loadPollingInterval();
     AppStorage.setOrCreate('pollingInterval', this.pollingInterval);
     this.appLockEnabled = await store.loadAppLockEnabled();
+    this.liveProgressEnabled = await store.loadLiveProgressEnabled();
     this.downloadHistory = await store.loadDownloadHistory();
     this.savedServers = await this.connectionManager.refreshSavedServers();
     await this.refreshTmdbSummary();
@@ -1365,6 +1368,31 @@ export struct SettingsPage {
           .onChange((val: boolean) => {
             if (val !== this.appLockEnabled) {
               this.handleToggleAppLock(val);
+            }
+          })
+      }
+      .width('100%')
+
+      Divider().color($r('app.color.dashboard_border_soft'))
+
+      // Real-time download progress notification bar toggle
+      Row() {
+        Column({ space: 2 }) {
+          Text('实时下载进度通知')
+            .fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+          Text('有活跃下载时在通知栏与锁屏实时展示进度与速率')
+            .fontSize(11).fontColor($r('app.color.text_hint'))
+        }
+        .alignItems(HorizontalAlign.Start).layoutWeight(1)
+
+        Toggle({ type: ToggleType.Switch, isOn: this.liveProgressEnabled })
+          .selectedColor($r('app.color.accent_color'))
+          .onChange((val: boolean) => {
+            if (val !== this.liveProgressEnabled) {
+              this.triggerHaptic();
+              this.liveProgressEnabled = val;
+              LiveDownloadService.getInstance().setEnabled(val);
+              this.showActionMessage(val ? '已开启实时下载进度通知' : '已关闭实时下载进度通知');
             }
           })
       }

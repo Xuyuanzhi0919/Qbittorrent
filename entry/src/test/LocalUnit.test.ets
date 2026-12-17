@@ -29,6 +29,7 @@ import {
 import { MediaDisplayUnit, ParsedMediaMeta, TmdbConfig } from '../main/ets/model/MediaInfo';
 import { MediaGroupAggregator, MediaTitleParser } from '../main/ets/common/utils/MediaTitleParser';
 import { PruneCandidate, PrunePolicy, PtAssetAnalyzer, PtSiteAsset } from '../main/ets/model/PtAssetModel';
+import { LiveDownloadService, LiveDownloadSnapshot } from '../main/ets/service/LiveDownloadService';
 
 export default function localUnitTest() {
   describe('FormatUtilsTests', () => {
@@ -745,6 +746,31 @@ export default function localUnitTest() {
       expect(candidates[0].seedingDays).assertEqual(15);
       expect(candidates[0].idleDays).assertEqual(6);
       expect(PtAssetAnalyzer.computeTotalReclaimable(candidates)).assertEqual(80 * 1024 * 1024 * 1024);
+    });
+
+    it('builds LiveDownloadSnapshot for active downloads and returns null when idle', 0, () => {
+      const idle: TorrentInfo = TorrentInfo.fromJson({
+        'hash': 'i1',
+        'name': 'Seed.mkv',
+        'progress': 1,
+        'dlspeed': 0,
+        'state': 'uploading'
+      });
+      expect(LiveDownloadService.buildSnapshot([idle]) === null).assertTrue();
+
+      const dl1: TorrentInfo = TorrentInfo.fromJson({
+        'hash': 'd1',
+        'name': 'Dune.Part.Two.2024.2160p.REMUX.DV.mkv',
+        'progress': 0.64,
+        'dlspeed': 25 * 1024 * 1024,
+        'eta': 120,
+        'state': 'downloading'
+      });
+      const snap: LiveDownloadSnapshot | null = LiveDownloadService.buildSnapshot([idle, dl1]);
+      expect(snap !== null).assertTrue();
+      expect(snap!.activeCount).assertEqual(1);
+      expect(snap!.progressPercent).assertEqual(64);
+      expect(snap!.title).assertEqual('Dune Part Two');
     });
   });
 }

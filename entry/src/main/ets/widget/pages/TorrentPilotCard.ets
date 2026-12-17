@@ -128,16 +128,49 @@ struct TorrentPilotCard {
           .backgroundColor('#E2E8F0')
           .borderRadius(3)
 
-        Row() {
-          Text(`活跃 ${this.activeCount} / 共 ${this.totalCount}`)
+        Row({ space: 6 }) {
+          Text(`活跃 ${this.activeCount}/${this.totalCount}`)
             .fontSize(10)
             .fontColor('#64748B')
           Blank()
+          Text('龟速')
+            .fontSize(9)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#D97706')
+            .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+            .backgroundColor('#FEF3C7')
+            .borderRadius(999)
+            .onClick(() => {
+              postCardAction(this, {
+                action: 'router',
+                abilityName: 'EntryAbility',
+                params: {
+                  widgetQuickAction: 'toggleAltSpeed'
+                }
+              });
+            })
+          Text(this.activeCount > 0 ? '暂停' : '继续')
+            .fontSize(9)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#0A59F7')
+            .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+            .backgroundColor('#EBF3FF')
+            .borderRadius(999)
+            .onClick(() => {
+              postCardAction(this, {
+                action: 'router',
+                abilityName: 'EntryAbility',
+                params: {
+                  widgetQuickAction: 'togglePauseAll'
+                }
+              });
+            })
           Text(this.updatedTime)
-            .fontSize(10)
+            .fontSize(9)
             .fontColor('#94A3B8')
         }
         .width('100%')
+        .alignItems(VerticalAlign.Center)
       }
       .width('100%')
     }
