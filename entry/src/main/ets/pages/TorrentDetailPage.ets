@@ -13,7 +13,18 @@ import { TorrentPeersSync } from '../model/TorrentPeersSync';
 import { FormatUtils } from '../common/utils/FormatUtils';
 import { AppConstants } from '../common/constants/AppConstants';
 import { AppService } from './Index';
-import { FloatingBottomSheet, CenterAlertDialog, TpAuroraBackdrop, TpTopBar, TpEmptyCard, TpHaptics } from '../ui';
+import {
+  FloatingBottomSheet,
+  CenterAlertDialog,
+  TpAuroraBackdrop,
+  TpTopBar,
+  TpEmptyCard,
+  TpGlassCard,
+  TpPieceHeatmap,
+  TpSegmentedControl,
+  TpChartMath,
+  TpHaptics
+} from '../ui';
 
 @Component
 export struct TorrentDetailPage {
@@ -24,6 +35,9 @@ export struct TorrentDetailPage {
   @Prop torrentHash: string = '';
   @State torrentInfo: TorrentInfo = new TorrentInfo();
   @State files: TorrentFile[] = [];
+  @State pieceStates: number[] = [];
+  @State fileFilterMode: number = 0; // 0 = 全部, 1 = 仅视频, 2 = 仅字幕
+  @State isBatchUpdatingFiles: boolean = false;
   @State trackers: TorrentTracker[] = [];
   @State peers: TorrentPeer[] = [];
   @State properties: TorrentProperties = new TorrentProperties();
@@ -150,6 +164,12 @@ export struct TorrentDetailPage {
         this.properties = properties;
       }
 
+      if (this.selectedTab === 0 || this.pieceStates.length === 0) {
+        const fetchedPieces: number[] = await this.service.fetchTorrentPieceStates(this.torrentHash);
+        if (fetchedPieces.length > 0) {
+          this.pieceStates = fetchedPieces;
+        }
+      }
       if (this.selectedTab === 3 || this.trackers.length === 0) {
         this.trackers = await this.service.fetchTorrentTrackers(this.torrentHash);
       }
@@ -449,6 +469,70 @@ export struct TorrentDetailPage {
       this.showActionMessage('文件优先级已设置');
     } else {
       this.showActionMessage('设置失败');
+    }
+  }
+
+  private getFilteredFiles(): TorrentFile[] {
+    if (this.fileFilterMode === 1) {
+      return this.files.filter((f: TorrentFile) => TpChartMath.isVideoFile(f.name));
+    }
+    if (this.fileFilterMode === 2) {
+      return this.files.filter((f: TorrentFile) => TpChartMath.isSubtitleFile(f.name));
+    }
+    return this.files;
+  }
+
+  private async handleBatchFilePriority(mode: string): Promise<void> {
+    if (this.isBatchUpdatingFiles || this.files.length === 0) {
+      return;
+    }
+    this.triggerHaptic('haptic.effect.soft');
+    this.isBatchUpdatingFiles = true;
+    try {
+      const targetFiles: TorrentFile[] = this.getFilteredFiles();
+      if (mode === 'only_video') {
+        const videoIds: number[] = [];
+        const nonVideoIds: number[] = [];
+        for (const f of this.files) {
+          if (TpChartMath.isVideoFile(f.name) || TpChartMath.isSubtitleFile(f.name)) {
+            videoIds.push(f.index);
+          } else {
+            nonVideoIds.push(f.index);
+          }
+        }
+        if (videoIds.length === 0) {
+          this.showActionMessage('未检测到视频或字幕文件');
+          return;
+        }
+        const ok1: boolean = await this.service.setFilesPriority(this.torrentHash, videoIds, 1);
+        const ok2: boolean = nonVideoIds.length > 0
+          ? await this.service.setFilesPriority(this.torrentHash, nonVideoIds, 0)
+          : true;
+        if (ok1 && ok2) {
+          this.files = await this.service.fetchTorrentFiles(this.torrentHash);
+          this.showActionMessage(`已设为仅下载 ${videoIds.length} 个视频/字幕文件`);
+        } else {
+          this.showActionMessage('批量设置部分失败');
+        }
+        return;
+      }
+
+      const ids: number[] = targetFiles.map((f: TorrentFile) => f.index);
+      if (ids.length === 0) {
+        this.showActionMessage('当前筛选下没有文件');
+        return;
+      }
+      const priority: number = mode === 'high' ? 6 : (mode === 'skip' ? 0 : 1);
+      const ok: boolean = await this.service.setFilesPriority(this.torrentHash, ids, priority);
+      if (ok) {
+        this.files = await this.service.fetchTorrentFiles(this.torrentHash);
+        const label: string = priority === 6 ? '高优先级' : (priority === 0 ? '不下载' : '正常下载');
+        this.showActionMessage(`已将 ${ids.length} 个文件设为${label}`);
+      } else {
+        this.showActionMessage('批量设置失败');
+      }
+    } finally {
+      this.isBatchUpdatingFiles = false;
     }
   }
 
@@ -930,6 +1014,12 @@ export struct TorrentDetailPage {
       .backgroundColor($r('app.color.card_background')).borderRadius(20)
       .border({ width: 1, color: $r('app.color.dashboard_border') })
 
+      if (this.pieceStates.length > 0) {
+        TpGlassCard({ cardPadding: 14, contentSpace: 8 }) {
+          TpPieceHeatmap({ pieceStates: this.pieceStates, barHeight: 14 })
+        }
+      }
+
       Column({ space: 8 }) {
         Text('存储与来源').fontSize(14).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
         Text(`保存路径  ${this.getTorrentSavePath() || '--'}`).fontSize(12).fontColor($r('app.color.text_secondary'))
@@ -1121,11 +1211,60 @@ export struct TorrentDetailPage {
 
   @Builder
   filesSection() {
-    Column({ space: 8 }) {
+    Column({ space: 10 }) {
       if (this.files.length === 0) {
         this.emptyStateCard('暂无文件信息')
       } else {
-        ForEach(this.files, (file: TorrentFile, index?: number) => {
+        TpSegmentedControl({
+          items: ['全部', '仅视频', '仅字幕'],
+          selectedIndex: this.fileFilterMode,
+          controlHeight: 36,
+          fontSize: 12,
+          onSelect: (idx: number) => {
+            this.fileFilterMode = idx;
+          }
+        })
+
+        Scroll() {
+          Row({ space: 8 }) {
+            Text(this.isBatchUpdatingFiles ? '处理中…' : '仅下视频+字幕')
+              .fontSize(11).fontWeight(FontWeight.Bold).fontColor($r('app.color.tab_active_fg'))
+              .padding({ left: 11, right: 11, top: 6, bottom: 6 })
+              .backgroundColor($r('app.color.accent_color')).borderRadius(999)
+              .enabled(!this.isBatchUpdatingFiles)
+              .onClick(() => { this.handleBatchFilePriority('only_video'); })
+
+            Text('当前全选下载')
+              .fontSize(11).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
+              .padding({ left: 11, right: 11, top: 6, bottom: 6 })
+              .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
+              .enabled(!this.isBatchUpdatingFiles)
+              .onClick(() => { this.handleBatchFilePriority('normal'); })
+
+            Text('当前全部高优')
+              .fontSize(11).fontWeight(FontWeight.Medium).fontColor($r('app.color.success_color'))
+              .padding({ left: 11, right: 11, top: 6, bottom: 6 })
+              .backgroundColor($r('app.color.dashboard_surface_success')).borderRadius(999)
+              .enabled(!this.isBatchUpdatingFiles)
+              .onClick(() => { this.handleBatchFilePriority('high'); })
+
+            Text('当前全部跳过')
+              .fontSize(11).fontWeight(FontWeight.Medium).fontColor($r('app.color.error_color'))
+              .padding({ left: 11, right: 11, top: 6, bottom: 6 })
+              .backgroundColor($r('app.color.dashboard_surface_danger')).borderRadius(999)
+              .enabled(!this.isBatchUpdatingFiles)
+              .onClick(() => { this.handleBatchFilePriority('skip'); })
+          }
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .align(Alignment.Start)
+        .width('100%')
+
+        if (this.getFilteredFiles().length === 0) {
+          this.emptyStateCard('当前筛选下没有匹配文件')
+        } else {
+          ForEach(this.getFilteredFiles(), (file: TorrentFile, index?: number) => {
           Column({ space: 8 }) {
             Row({ space: 8 }) {
               SymbolGlyph($r('sys.symbol.doc'))
@@ -1192,6 +1331,7 @@ export struct TorrentDetailPage {
           })
           .borderRadius(20)
         }, (file: TorrentFile, index?: number) => this.getFileRenderKey(file, index ?? 0))
+        }
       }
     }
     .width('100%')

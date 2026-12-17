@@ -67,4 +67,7 @@ export class QbiApiPaths {
   static readonly SEARCH_UNINSTALL_PLUGIN: string = '/api/v2/search/uninstallPlugin';
   static readonly SEARCH_ENABLE_PLUGIN: string = '/api/v2/search/enablePlugin';
   static readonly SEARCH_UPDATE_PLUGINS: string = '/api/v2/search/updatePlugins';
+  static readonly TORRENT_PIECE_STATES: string = '/api/v2/torrents/pieceStates';
+  static readonly LOG_MAIN: string = '/api/v2/log/main';
+  static readonly LOG_PEERS: string = '/api/v2/log/peers';
 }

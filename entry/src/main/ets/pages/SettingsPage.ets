@@ -8,6 +8,7 @@ import { ServerConfig } from '../model/ServerConfig';
 import { ServerPreferences } from '../model/ServerPreferences';
 import { ServerStatusSnapshot } from '../model/ServerStatusSnapshot';
 import { DownloadHistoryRecord } from '../model/DownloadHistoryRecord';
+import { ServerLogEntry, PeerLogEntry, ServerLogType } from '../model/ServerLogEntry';
 import { AppLockService } from '../service/AppLockService';
 import { PreferencesStore } from '../store/PreferencesStore';
 import { AppConstants } from '../common/constants/AppConstants';
@@ -43,6 +44,14 @@ export struct SettingsPage {
   @State @Watch('onAnySheetChanged') showServerPrefsSheet: boolean = false;
   @State @Watch('onAnySheetChanged') showFeedbackSheet: boolean = false;
   @State @Watch('onAnySheetChanged') showHistorySheet: boolean = false;
+  @State @Watch('onAnySheetChanged') showServerLogsSheet: boolean = false;
+  @State logsIconTick: number = 0;
+  @State serverLogsTab: number = 0; // 0 = 主日志, 1 = 封禁 IP
+  @State serverLogLevelFilter: number = 0; // 0 = 全部, 1 = 警告/严重, 2 = 仅严重
+  @State serverLogQuery: string = '';
+  @State serverMainLogs: ServerLogEntry[] = [];
+  @State serverPeerLogs: PeerLogEntry[] = [];
+  @State isLoadingLogs: boolean = false;
   @State feedbackTypeIndex: number = 0; // 0 = Bug 反馈, 1 = 新功能建议, 2 = 体验优化
   @State feedbackTitleInput: string = '';
   @State feedbackBodyInput: string = '';
@@ -299,7 +308,55 @@ export struct SettingsPage {
   private onAnySheetChanged(): void {
     AppStorage.setOrCreate('showRootTabBar',
       !this.showDisconnectConfirm && !this.showServerListSheet && !this.showServerPrefsSheet &&
-      !this.showFeedbackSheet && !this.showHistorySheet);
+      !this.showFeedbackSheet && !this.showHistorySheet && !this.showServerLogsSheet);
+  }
+
+  private async openServerLogsSheet(): Promise<void> {
+    if (!this.isConnected) {
+      this.showActionMessage('请先连接 qBittorrent 服务器');
+      return;
+    }
+    this.showServerLogsSheet = true;
+    await this.refreshServerLogs();
+  }
+
+  private async refreshServerLogs(): Promise<void> {
+    if (this.isLoadingLogs) {
+      return;
+    }
+    this.isLoadingLogs = true;
+    const logs: ServerLogEntry[] = await this.service.fetchMainLog(true, true, true, true, -1);
+    const peers: PeerLogEntry[] = await this.service.fetchPeerLog(-1);
+    // Show newest entries first, keep latest 150 for smooth mobile scrolling
+    this.serverMainLogs = logs.slice(-150).reverse();
+    this.serverPeerLogs = peers.slice(-100).reverse();
+    this.isLoadingLogs = false;
+  }
+
+  private getFilteredMainLogs(): ServerLogEntry[] {
+    const q: string = this.serverLogQuery.trim().toLowerCase();
+    return this.serverMainLogs.filter((entry: ServerLogEntry) => {
+      if (this.serverLogLevelFilter === 1 && !entry.isWarningOrCritical()) {
+        return false;
+      }
+      if (this.serverLogLevelFilter === 2 && entry.type !== ServerLogType.CRITICAL) {
+        return false;
+      }
+      if (q.length > 0 && !entry.message.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  private copyLogEntry(text: string): void {
+    try {
+      const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
+      pasteboard.getSystemPasteboard().setData(data);
+      this.showActionMessage('已复制日志内容');
+    } catch (_e) {
+      this.showActionMessage('复制失败');
+    }
   }
 
   private async handleToggleAppLock(targetEnabled: boolean): Promise<void> {
@@ -578,7 +635,7 @@ export struct SettingsPage {
       .height('100%')
       .backgroundColor(Color.Transparent)
       .blur(this.showDisconnectConfirm || this.showServerListSheet || this.showServerPrefsSheet ||
-        this.showFeedbackSheet || this.showHistorySheet ? 16 : 0)
+        this.showFeedbackSheet || this.showHistorySheet || this.showServerLogsSheet ? 16 : 0)
       .animation({ duration: 220, curve: Curve.EaseOut })
 
       Column() {
@@ -604,6 +661,9 @@ export struct SettingsPage {
       }
       if (this.showHistorySheet) {
         this.historySheet()
+      }
+      if (this.showServerLogsSheet) {
+        this.serverLogsSheet()
       }
     }
     .width('100%')
@@ -756,6 +816,15 @@ export struct SettingsPage {
       this.settingsRow('服务端参数与定时限速', this.serverPrefsSummary, $r('sys.symbol.slider_horizontal_2'), this.prefsIconTick, () => {
         this.prefsIconTick += 1;
         this.openServerPrefsSheet();
+      })
+
+      Divider()
+        .color($r('app.color.dashboard_border_soft'))
+        .margin({ left: 58 })
+
+      this.settingsRow('服务端实时日志与封禁 IP', '按级别筛选排障 · 一键复制报错', $r('sys.symbol.doc_plaintext'), this.logsIconTick, () => {
+        this.logsIconTick += 1;
+        this.openServerLogsSheet();
       })
 
       Divider()
@@ -1412,6 +1481,171 @@ export struct SettingsPage {
             }.width('100%')
           }
           .constraintSize({ maxHeight: 340 }).scrollBar(BarState.Off)
+        }
+      }
+      .width('100%')
+    }
+  }
+
+  @Builder
+  serverLogsSheet() {
+    FloatingBottomSheet({
+      onDismiss: () => {
+        this.showServerLogsSheet = false;
+      }
+    }) {
+      Column({ space: 12 }) {
+        TpSheetHeader({
+          title: '服务端实时日志',
+          subtitle: `主日志 ${this.serverMainLogs.length} 条 · 封禁 IP ${this.serverPeerLogs.length} 条`,
+          onClose: () => {
+            this.showServerLogsSheet = false;
+          }
+        })
+
+        Row({ space: 8 }) {
+          Row() {
+            TpSegmentedControl({
+              items: [`主日志 (${this.serverMainLogs.length})`, `封禁 IP (${this.serverPeerLogs.length})`],
+              selectedIndex: this.serverLogsTab,
+              controlHeight: 36,
+              fontSize: 12,
+              onSelect: (idx: number) => {
+                this.serverLogsTab = idx;
+              }
+            })
+          }.layoutWeight(1)
+
+          Text(this.isLoadingLogs ? '刷新中…' : '刷新')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.accent_color'))
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            .backgroundColor($r('app.color.dashboard_surface_info'))
+            .borderRadius(999)
+            .enabled(!this.isLoadingLogs)
+            .onClick(() => {
+              this.triggerHaptic();
+              this.refreshServerLogs();
+            })
+        }.width('100%')
+
+        if (this.serverLogsTab === 0) {
+          Row({ space: 6 }) {
+            ForEach(['全部', '警告/严重', '仅严重'], (label: string, idx: number) => {
+              Text(label)
+                .layoutWeight(1)
+                .textAlign(TextAlign.Center)
+                .height(30)
+                .fontSize(11)
+                .fontWeight(this.serverLogLevelFilter === idx ? FontWeight.Bold : FontWeight.Medium)
+                .fontColor(this.serverLogLevelFilter === idx ? $r('app.color.tab_active_fg') : $r('app.color.text_secondary'))
+                .backgroundColor(this.serverLogLevelFilter === idx ? $r('app.color.accent_color') : $r('app.color.modal_input_bg'))
+                .borderRadius(999)
+                .onClick(() => {
+                  this.triggerHaptic();
+                  this.serverLogLevelFilter = idx;
+                })
+            }, (label: string, idx: number) => `${idx}_${label}`)
+          }.width('100%')
+
+          TpFormField({
+            placeholder: '按关键词过滤日志（如 tracker / permission / rss）',
+            value: this.serverLogQuery,
+            inputHeight: 38,
+            onValueChange: (v: string) => {
+              this.serverLogQuery = v;
+            }
+          })
+        }
+
+        if (this.isLoadingLogs) {
+          Row({ space: 8 }) {
+            LoadingProgress().width(20).height(20).color($r('app.color.accent_color'))
+            Text('正在拉取服务端日志…').fontSize(12).fontColor($r('app.color.text_secondary'))
+          }.width('100%').justifyContent(FlexAlign.Center).padding({ top: 28, bottom: 28 })
+        } else if (this.serverLogsTab === 0) {
+          if (this.getFilteredMainLogs().length === 0) {
+            Text('当前筛选条件下暂无日志记录')
+              .fontSize(13).fontColor($r('app.color.text_secondary')).padding({ top: 24, bottom: 24 })
+          } else {
+            Scroll() {
+              Column({ space: 8 }) {
+                ForEach(this.getFilteredMainLogs(), (item: ServerLogEntry) => {
+                  Column({ space: 4 }) {
+                    Row({ space: 6 }) {
+                      Text(item.getLevelLabel())
+                        .fontSize(10)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(item.type === ServerLogType.CRITICAL
+                          ? $r('app.color.error_color')
+                          : (item.type === ServerLogType.WARNING ? $r('app.color.warning_color') : $r('app.color.accent_color')))
+                        .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                        .backgroundColor(item.type === ServerLogType.CRITICAL
+                          ? $r('app.color.dashboard_surface_danger')
+                          : (item.type === ServerLogType.WARNING ? $r('app.color.dashboard_surface_warning') : $r('app.color.dashboard_surface_info')))
+                        .borderRadius(6)
+                      Text(item.getFormattedTime())
+                        .fontSize(10)
+                        .fontColor($r('app.color.text_hint'))
+                      Blank()
+                      Text('复制')
+                        .fontSize(10)
+                        .fontColor($r('app.color.accent_color'))
+                        .onClick(() => {
+                          this.copyLogEntry(`[${item.getLevelLabel()}] ${item.getFormattedTime()} ${item.message}`);
+                        })
+                    }.width('100%')
+
+                    Text(item.message)
+                      .fontSize(12)
+                      .fontColor($r('app.color.text_primary'))
+                      .lineHeight(18)
+                      .width('100%')
+                  }
+                  .width('100%')
+                  .padding(10)
+                  .backgroundColor($r('app.color.modal_input_bg'))
+                  .border({ width: 1, color: $r('app.color.dashboard_border_soft') })
+                  .borderRadius(12)
+                }, (item: ServerLogEntry) => `${item.id}_${item.timestamp}`)
+              }.width('100%')
+            }
+            .constraintSize({ maxHeight: 320 }).scrollBar(BarState.Off)
+          }
+        } else {
+          if (this.serverPeerLogs.length === 0) {
+            Text('当前无被封禁的 Peer IP')
+              .fontSize(13).fontColor($r('app.color.text_secondary')).padding({ top: 24, bottom: 24 })
+          } else {
+            Scroll() {
+              Column({ space: 8 }) {
+                ForEach(this.serverPeerLogs, (peer: PeerLogEntry) => {
+                  Row({ space: 10 }) {
+                    Column({ space: 2 }) {
+                      Text(peer.ip)
+                        .fontSize(13).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+                      Text(`${peer.getFormattedTime()}${peer.reason.length > 0 ? ' · ' + peer.reason : ''}`)
+                        .fontSize(11).fontColor($r('app.color.text_secondary'))
+                    }
+                    .alignItems(HorizontalAlign.Start).layoutWeight(1)
+
+                    Text(peer.blocked ? '已封禁' : '已放行')
+                      .fontSize(10).fontWeight(FontWeight.Bold)
+                      .fontColor(peer.blocked ? $r('app.color.error_color') : $r('app.color.success_color'))
+                      .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                      .backgroundColor(peer.blocked ? $r('app.color.dashboard_surface_danger') : $r('app.color.dashboard_surface_success'))
+                      .borderRadius(999)
+                  }
+                  .width('100%').padding(10)
+                  .backgroundColor($r('app.color.modal_input_bg'))
+                  .border({ width: 1, color: $r('app.color.dashboard_border_soft') })
+                  .borderRadius(12)
+                }, (peer: PeerLogEntry) => `${peer.id}_${peer.ip}`)
+              }.width('100%')
+            }
+            .constraintSize({ maxHeight: 340 }).scrollBar(BarState.Off)
+          }
         }
       }
       .width('100%')

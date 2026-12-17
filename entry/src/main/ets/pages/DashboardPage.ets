@@ -10,7 +10,7 @@ import { AppService } from './Index';
 import { motion } from '@kit.MultimodalAwarenessKit';
 
 import { ProgressBar } from '../components/ProgressBar';
-import { FloatingBottomSheet, CenterAlertDialog, TpAuroraBackdrop, TpFormField, TpHaptics } from '../ui';
+import { FloatingBottomSheet, CenterAlertDialog, TpAuroraBackdrop, TpFormField, TpGlassCard, TpSpeedChart, TpChartMath, TpHaptics } from '../ui';
 
 @Component
 export struct DashboardPage {
@@ -56,6 +56,9 @@ export struct DashboardPage {
   @State limitTop: number = 0;
   @State pageHeight: number = 0;
   @State speedHistory: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  @State dlTrendSamples: number[] = [0, 0];
+  @State ulTrendSamples: number[] = [0, 0];
+  @State showSpeedTrend: boolean = true;
   @State headerOpacity: number = 0;
   @State headerOffsetY: number = 10;
   @State heroOpacity: number = 0;
@@ -387,6 +390,8 @@ export struct DashboardPage {
       if (info !== null) {
         this.dlSpeed = info.dl_info_speed;
         this.ulSpeed = info.up_info_speed;
+        this.dlTrendSamples = TpChartMath.appendSample(this.dlTrendSamples, info.dl_info_speed, 48);
+        this.ulTrendSamples = TpChartMath.appendSample(this.ulTrendSamples, info.up_info_speed, 48);
         this.dlData = info.dl_info_data;
         this.ulData = info.up_info_data;
         this.dlRateLimit = info.dl_rate_limit;
@@ -460,6 +465,11 @@ export struct DashboardPage {
     const next: number[] = this.speedHistory.slice(1);
     next.push(Math.max(0, speed));
     this.speedHistory = next;
+  }
+
+  private getSparkBarHeightByIndex(idx: number): number {
+    const sample: number = idx >= 0 && idx < this.speedHistory.length ? this.speedHistory[idx] : 0;
+    return this.getSparkBarHeight(sample);
   }
 
   private getSparkBarHeight(sample: number): number {
@@ -698,6 +708,7 @@ export struct DashboardPage {
             this.headerSection()
             this.heroSection()
             this.quickControlStrip()
+            this.speedTrendCard()
             this.bentoGrid()
 
             this.tasksSection()
@@ -734,6 +745,46 @@ export struct DashboardPage {
     .onAreaChange((_old: Area, newV: Area) => {
       this.updatePageSize(newV.width as number, newV.height as number);
     })
+  }
+
+  @Builder
+  speedTrendCard() {
+    TpGlassCard({ cardPadding: 14, contentSpace: 10 }) {
+      Row({ space: 8 }) {
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right'))
+            .fontSize(15)
+            .fontColor([$r('app.color.accent_color')])
+          Text('实时速率趋势')
+            .fontSize(13)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary'))
+        }
+        Blank()
+        Text(this.showSpeedTrend ? '收起' : '展开')
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.accent_color'))
+          .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+          .backgroundColor($r('app.color.dashboard_surface_info'))
+          .borderRadius(999)
+          .onClick(() => {
+            this.triggerHaptic();
+            this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.84) }, () => {
+              this.showSpeedTrend = !this.showSpeedTrend;
+            });
+          })
+      }
+      .width('100%')
+
+      if (this.showSpeedTrend) {
+        TpSpeedChart({
+          dlSamples: this.dlTrendSamples,
+          ulSamples: this.ulTrendSamples,
+          chartHeight: 100
+        })
+      }
+    }
   }
 
   @Builder
@@ -972,16 +1023,18 @@ export struct DashboardPage {
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
 
-          // Live animated sparkline bars
+          // Live animated sparkline bars (direct index binding preserves node identity for smooth height animation)
           Row({ space: 3 }) {
-            ForEach(this.speedHistory, (sample: number, idx?: number) => {
-              Row()
-                .width(5)
-                .height(this.getSparkBarHeight(sample))
-                .borderRadius(3)
-                .backgroundColor(idx === this.speedHistory.length - 1 ? '#FFFFFF' : '#73FFFFFF')
-                .animation({ duration: 360, curve: Curve.FastOutSlowIn })
-            }, (_sample: number, idx?: number) => `spark_${idx ?? 0}`)
+            Row().width(5).height(this.getSparkBarHeightByIndex(0)).borderRadius(3).backgroundColor('#73FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
+            Row().width(5).height(this.getSparkBarHeightByIndex(1)).borderRadius(3).backgroundColor('#73FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
+            Row().width(5).height(this.getSparkBarHeightByIndex(2)).borderRadius(3).backgroundColor('#73FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
+            Row().width(5).height(this.getSparkBarHeightByIndex(3)).borderRadius(3).backgroundColor('#73FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
+            Row().width(5).height(this.getSparkBarHeightByIndex(4)).borderRadius(3).backgroundColor('#73FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
+            Row().width(5).height(this.getSparkBarHeightByIndex(5)).borderRadius(3).backgroundColor('#73FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
+            Row().width(5).height(this.getSparkBarHeightByIndex(6)).borderRadius(3).backgroundColor('#73FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
+            Row().width(5).height(this.getSparkBarHeightByIndex(7)).borderRadius(3).backgroundColor('#73FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
+            Row().width(5).height(this.getSparkBarHeightByIndex(8)).borderRadius(3).backgroundColor('#73FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
+            Row().width(5).height(this.getSparkBarHeightByIndex(9)).borderRadius(3).backgroundColor('#FFFFFF').animation({ duration: 360, curve: Curve.FastOutSlowIn })
           }
           .height(36)
           .alignItems(VerticalAlign.Bottom)
