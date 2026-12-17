@@ -28,6 +28,7 @@ import {
 } from '../main/ets/model/TrackerHealth';
 import { MediaDisplayUnit, ParsedMediaMeta, TmdbConfig } from '../main/ets/model/MediaInfo';
 import { MediaGroupAggregator, MediaTitleParser } from '../main/ets/common/utils/MediaTitleParser';
+import { PruneCandidate, PrunePolicy, PtAssetAnalyzer, PtSiteAsset } from '../main/ets/model/PtAssetModel';
 
 export default function localUnitTest() {
   describe('FormatUtilsTests', () => {
@@ -669,6 +670,81 @@ export default function localUnitTest() {
       expect(units[0].totalDlSpeed).assertEqual(1000);
       expect(units[1].isSeriesGroup).assertFalse();
       expect(units[1].torrents[0].hash).assertEqual('mov1');
+    });
+
+    it('builds PT site assets and evaluates zero-HR smart prune candidates', 0, () => {
+      const nowSec: number = 1765000000;
+      const day: number = 86400;
+
+      const pruneableBig: TorrentInfo = TorrentInfo.fromJson({
+        'hash': 'p1',
+        'name': 'Old.4K.Remux.mkv',
+        'size': 80 * 1024 * 1024 * 1024,
+        'progress': 1,
+        'state': 'stalledUP',
+        'ratio': 2.5,
+        'uploaded': 200 * 1024 * 1024 * 1024,
+        'upspeed': 0,
+        'dlspeed': 0,
+        'seeding_time': 15 * day,
+        'last_activity': nowSec - 6 * day,
+        'tracker': 'https://pt.site-a.org/announce.php?passkey=xxx',
+        'tags': 'movies'
+      });
+
+      const protectedHr: TorrentInfo = TorrentInfo.fromJson({
+        'hash': 'p2',
+        'name': 'Keep.Forever.mkv',
+        'size': 90 * 1024 * 1024 * 1024,
+        'progress': 1,
+        'state': 'stalledUP',
+        'ratio': 5.0,
+        'seeding_time': 30 * day,
+        'last_activity': nowSec - 10 * day,
+        'tracker': 'https://pt.site-a.org/announce.php?passkey=xxx',
+        'tags': '保种, 4k'
+      });
+
+      const activeUploading: TorrentInfo = TorrentInfo.fromJson({
+        'hash': 'p3',
+        'name': 'Hot.Seeding.mkv',
+        'size': 40 * 1024 * 1024 * 1024,
+        'progress': 1,
+        'state': 'uploading',
+        'ratio': 3.0,
+        'upspeed': 2048000,
+        'seeding_time': 20 * day,
+        'last_activity': nowSec,
+        'tracker': 'https://pt.site-b.com/announce'
+      });
+
+      const youngSeed: TorrentInfo = TorrentInfo.fromJson({
+        'hash': 'p4',
+        'name': 'Fresh.Seed.mkv',
+        'size': 20 * 1024 * 1024 * 1024,
+        'progress': 1,
+        'state': 'stalledUP',
+        'ratio': 1.8,
+        'seeding_time': 2 * day,
+        'last_activity': nowSec - 1 * day,
+        'tracker': 'https://pt.site-b.com/announce'
+      });
+
+      const all: TorrentInfo[] = [pruneableBig, protectedHr, activeUploading, youngSeed];
+      const assets: PtSiteAsset[] = PtAssetAnalyzer.buildSiteAssets(all);
+      expect(assets.length).assertEqual(2);
+      expect(assets[0].domain).assertEqual('pt.site-a.org');
+      expect(assets[0].torrentCount).assertEqual(2);
+      expect(assets[1].domain).assertEqual('pt.site-b.com');
+      expect(assets[1].currentUpSpeed).assertEqual(2048000);
+
+      const policy: PrunePolicy = new PrunePolicy(); // minRatio=1.0, minSeedingDays=7, minIdleDays=3
+      const candidates: PruneCandidate[] = PtAssetAnalyzer.evaluatePruneCandidates(all, policy, nowSec);
+      expect(candidates.length).assertEqual(1);
+      expect(candidates[0].torrent.hash).assertEqual('p1');
+      expect(candidates[0].seedingDays).assertEqual(15);
+      expect(candidates[0].idleDays).assertEqual(6);
+      expect(PtAssetAnalyzer.computeTotalReclaimable(candidates)).assertEqual(80 * 1024 * 1024 * 1024);
     });
   });
 }
