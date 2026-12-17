@@ -3,6 +3,7 @@ import { hdsEffect } from '@kit.UIDesignKit';
 import { QbittorrentService } from '../service/QbittorrentService';
 import { TransferInfo } from '../model/TransferInfo';
 import { TorrentInfo } from '../model/TorrentInfo';
+import { PtAssetAnalyzer } from '../model/PtAssetModel';
 import { FormatUtils } from '../common/utils/FormatUtils';
 import { AppConstants } from '../common/constants/AppConstants';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -733,6 +734,10 @@ export struct DashboardPage {
               }
               this.bentoGrid()
 
+              if (this.freeSpaceOnDisk > 0 && this.freeSpaceOnDisk < PtAssetAnalyzer.LOW_DISK_THRESHOLD_BYTES) {
+                this.lowDiskWarningBanner()
+              }
+
               this.tasksSection()
             }
             .width('100%')
@@ -917,6 +922,43 @@ export struct DashboardPage {
     .width('100%').height(38)
     .opacity(this.headerOpacity)
     .translate({ y: this.headerOffsetY })
+  }
+
+  @Builder
+  lowDiskWarningBanner() {
+    Row({ space: 10 }) {
+      Column({ space: 2 }) {
+        Text(`磁盘剩余空间偏低（${FormatUtils.formatFileSize(this.freeSpaceOnDisk)}）`)
+          .fontSize(12)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.warning_color'))
+        Text('建议通过智能清盘参谋安全清理达标死种，避免爆盘')
+          .fontSize(11)
+          .fontColor($r('app.color.text_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      Text('智能清盘')
+        .fontSize(11)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(Color.White)
+        .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+        .backgroundColor($r('app.color.warning_color'))
+        .borderRadius(999)
+        .onClick(() => {
+          TpHaptics.light();
+          AppStorage.setOrCreate('currentTabIndex', 2);
+          AppStorage.setOrCreate('openPtPruneToken', Date.now());
+        })
+    }
+    .width('100%')
+    .padding({ left: 14, right: 12, top: 11, bottom: 11 })
+    .borderRadius(16)
+    .backgroundColor($r('app.color.dashboard_surface_warning'))
+    .border({ width: 1, color: $r('app.color.download_warn_border') })
   }
 
   @Builder

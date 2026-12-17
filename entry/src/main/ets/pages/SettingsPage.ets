@@ -13,6 +13,13 @@ import { TorrentInfo } from '../model/TorrentInfo';
 import { TmdbConfig } from '../model/MediaInfo';
 import { TmdbService, TmdbTestResult } from '../service/TmdbService';
 import {
+  PruneCandidate,
+  PrunePolicy,
+  PtAssetAnalyzer,
+  PtSiteAsset
+} from '../model/PtAssetModel';
+import { FormatUtils } from '../common/utils/FormatUtils';
+import {
   BatchTrackerResult,
   HealthScanReport,
   TrackerDomainSummary,
@@ -40,6 +47,7 @@ export struct SettingsPage {
   private connectionManager: ConnectionManager = AppService.getConnectionManager();
   private service: QbittorrentService = AppService.getService();
   @StorageLink('isConnected') @Watch('onConnectionStateChanged') isConnected: boolean = false;
+  @StorageLink('openPtPruneToken') @Watch('onOpenPtPruneRequested') openPtPruneToken: number = 0;
   @StorageLink('rootTabBarReserveHeight') rootTabBarReserveHeight: number = 0;
   @StorageProp('windowBreakpoint') windowBreakpoint: string = TpBreakpoint.SM;
   @StorageProp('topAvoidHeight') topAvoidHeight: number = 48;
@@ -58,9 +66,20 @@ export struct SettingsPage {
   @State @Watch('onAnySheetChanged') showServerLogsSheet: boolean = false;
   @State @Watch('onAnySheetChanged') showTrackerHealthSheet: boolean = false;
   @State @Watch('onAnySheetChanged') showTmdbConfigSheet: boolean = false;
+  @State @Watch('onAnySheetChanged') showPtAssetSheet: boolean = false;
   @State logsIconTick: number = 0;
   @State healthIconTick: number = 0;
   @State tmdbIconTick: number = 0;
+  @State ptAssetIconTick: number = 0;
+  @State ptAssetTab: number = 0; // 0 = 站点资产, 1 = 智能清盘
+  @State isLoadingPtAssets: boolean = false;
+  @State ptAllTorrents: TorrentInfo[] = [];
+  @State ptSiteAssets: PtSiteAsset[] = [];
+  @State prunePresetIndex: number = 1; // 0 = 宽松(3天/1.0), 1 = 标准(7天/1.0), 2 = 严格(14天/2.0)
+  @State pruneCandidates: PruneCandidate[] = [];
+  @State selectedPruneHashes: string[] = [];
+  @State pruneDeleteFiles: boolean = true;
+  @State isExecutingPrune: boolean = false;
   @State tmdbApiKeyInput: string = '';
   @State tmdbApiBaseInput: string = '';
   @State tmdbImageBaseInput: string = '';
@@ -427,7 +446,122 @@ export struct SettingsPage {
     AppStorage.setOrCreate('showRootTabBar',
       !this.showDisconnectConfirm && !this.showServerListSheet && !this.showServerPrefsSheet &&
       !this.showFeedbackSheet && !this.showHistorySheet && !this.showServerLogsSheet &&
-      !this.showTrackerHealthSheet && !this.showTmdbConfigSheet);
+      !this.showTrackerHealthSheet && !this.showTmdbConfigSheet && !this.showPtAssetSheet);
+  }
+
+  private onOpenPtPruneRequested(): void {
+    if (this.openPtPruneToken > 0) {
+      this.openPtAssetSheet(1);
+    }
+  }
+
+  private async openPtAssetSheet(initialTab: number = 0): Promise<void> {
+    if (!this.isConnected) {
+      this.showActionMessage('请先连接 qBittorrent 服务器');
+      return;
+    }
+    this.ptAssetTab = initialTab;
+    this.showPtAssetSheet = true;
+    await this.refreshPtAssets();
+  }
+
+  private async refreshPtAssets(): Promise<void> {
+    if (this.isLoadingPtAssets) {
+      return;
+    }
+    this.isLoadingPtAssets = true;
+    this.ptAllTorrents = await this.service.fetchTorrentList('all', 'size');
+    this.ptSiteAssets = PtAssetAnalyzer.buildSiteAssets(this.ptAllTorrents);
+    this.recomputePruneCandidates();
+    this.isLoadingPtAssets = false;
+  }
+
+  private buildActivePrunePolicy(): PrunePolicy {
+    const policy: PrunePolicy = new PrunePolicy();
+    if (this.prunePresetIndex === 0) {
+      policy.minRatio = 1.0;
+      policy.minSeedingDays = 3;
+      policy.minIdleDays = 1;
+    } else if (this.prunePresetIndex === 2) {
+      policy.minRatio = 2.0;
+      policy.minSeedingDays = 14;
+      policy.minIdleDays = 7;
+    } else {
+      policy.minRatio = 1.0;
+      policy.minSeedingDays = 7;
+      policy.minIdleDays = 3;
+    }
+    return policy;
+  }
+
+  private recomputePruneCandidates(): void {
+    this.pruneCandidates = PtAssetAnalyzer.evaluatePruneCandidates(
+      this.ptAllTorrents,
+      this.buildActivePrunePolicy()
+    );
+    this.selectedPruneHashes = [];
+  }
+
+  private togglePruneHash(hash: string): void {
+    if (this.selectedPruneHashes.includes(hash)) {
+      this.selectedPruneHashes = this.selectedPruneHashes.filter((h: string) => h !== hash);
+    } else {
+      this.selectedPruneHashes = [...this.selectedPruneHashes, hash];
+    }
+  }
+
+  private toggleSelectAllPrune(): void {
+    if (this.selectedPruneHashes.length === this.pruneCandidates.length) {
+      this.selectedPruneHashes = [];
+    } else {
+      this.selectedPruneHashes = this.pruneCandidates.map((c: PruneCandidate) => c.torrent.hash);
+    }
+  }
+
+  private getPtTotalSize(): number {
+    let sum: number = 0;
+    for (let i: number = 0; i < this.ptSiteAssets.length; i++) {
+      sum += this.ptSiteAssets[i].totalSize;
+    }
+    return sum;
+  }
+
+  private getPtTotalUploaded(): number {
+    let sum: number = 0;
+    for (let i: number = 0; i < this.ptSiteAssets.length; i++) {
+      sum += this.ptSiteAssets[i].totalUploaded;
+    }
+    return sum;
+  }
+
+  private getSelectedPruneBytes(): number {
+    let sum: number = 0;
+    for (let i: number = 0; i < this.pruneCandidates.length; i++) {
+      if (this.selectedPruneHashes.includes(this.pruneCandidates[i].torrent.hash)) {
+        sum += this.pruneCandidates[i].reclaimableBytes;
+      }
+    }
+    return sum;
+  }
+
+  private async handleExecutePrune(): Promise<void> {
+    if (this.isExecutingPrune || this.selectedPruneHashes.length === 0) {
+      return;
+    }
+    this.isExecutingPrune = true;
+    const count: number = this.selectedPruneHashes.length;
+    const freedText: string = FormatUtils.formatFileSize(this.getSelectedPruneBytes());
+    const ok: boolean = await this.service.deleteTorrents(this.selectedPruneHashes, this.pruneDeleteFiles);
+    this.isExecutingPrune = false;
+    if (ok) {
+      this.showActionMessage(this.pruneDeleteFiles
+        ? `已清理 ${count} 个死种，释放约 ${freedText}`
+        : `已移除 ${count} 个任务（保留磁盘文件）`);
+      AppStorage.setOrCreate('torrentListRefreshToken', Date.now());
+      await this.refreshPtAssets();
+    } else {
+      this.showActionMessage('清理任务失败，请检查服务端连接');
+    }
   }
 
   private async openTrackerHealthSheet(): Promise<void> {
@@ -908,7 +1042,7 @@ export struct SettingsPage {
       .backgroundColor(Color.Transparent)
       .blur(this.showDisconnectConfirm || this.showServerListSheet || this.showServerPrefsSheet ||
         this.showFeedbackSheet || this.showHistorySheet || this.showServerLogsSheet ||
-        this.showTrackerHealthSheet || this.showTmdbConfigSheet ? 16 : 0)
+        this.showTrackerHealthSheet || this.showTmdbConfigSheet || this.showPtAssetSheet ? 16 : 0)
       .animation({ duration: 220, curve: Curve.EaseOut })
 
       Column() {
@@ -943,6 +1077,9 @@ export struct SettingsPage {
       }
       if (this.showTmdbConfigSheet) {
         this.tmdbConfigSheet()
+      }
+      if (this.showPtAssetSheet) {
+        this.ptAssetSheet()
       }
     }
     .width('100%')
@@ -1113,6 +1250,15 @@ export struct SettingsPage {
       this.settingsRow('Tracker 维护与健康巡检', '异常任务诊断 · 域名批量替换与重连', $r('sys.symbol.dot_radiowaves_left_and_right'), this.healthIconTick, () => {
         this.healthIconTick += 1;
         this.openTrackerHealthSheet();
+      })
+
+      Divider()
+        .color($r('app.color.dashboard_border_soft'))
+        .margin({ left: 58 })
+
+      this.settingsRow('PT 站点资产与智能清盘', '按站统计做种 · 0 H&R 风险安全释盘', $r('sys.symbol.folder'), this.ptAssetIconTick, () => {
+        this.ptAssetIconTick += 1;
+        this.openPtAssetSheet(0);
       })
 
       Divider()
@@ -2438,6 +2584,252 @@ export struct SettingsPage {
           .onClick(() => {
             this.handleSaveTmdbConfig();
           })
+      }
+      .width('100%')
+    }
+  }
+
+  @Builder
+  ptAssetSheet() {
+    FloatingBottomSheet({
+      onDismiss: () => {
+        if (!this.isExecutingPrune) {
+          this.showPtAssetSheet = false;
+        }
+      }
+    }) {
+      Column({ space: 12 }) {
+        TpSheetHeader({
+          title: 'PT 站点资产与智能清盘',
+          subtitle: this.isLoadingPtAssets
+            ? '正在统计各站点做种与保种数据…'
+            : `${this.ptSiteAssets.length} 个站点 · 总占用 ${FormatUtils.formatFileSize(this.getPtTotalSize())} · 累计上传 ${FormatUtils.formatFileSize(this.getPtTotalUploaded())}`,
+          onClose: () => {
+            if (!this.isExecutingPrune) {
+              this.showPtAssetSheet = false;
+            }
+          }
+        })
+
+        Row({ space: 8 }) {
+          Row() {
+            TpSegmentedControl({
+              items: [`站点资产 (${this.ptSiteAssets.length})`, `智能清盘 (${this.pruneCandidates.length})`],
+              selectedIndex: this.ptAssetTab,
+              controlHeight: 36,
+              fontSize: 12,
+              onSelect: (idx: number) => {
+                this.ptAssetTab = idx;
+              }
+            })
+          }.layoutWeight(1)
+
+          Text(this.isLoadingPtAssets ? '刷新中…' : '刷新')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.accent_color'))
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            .backgroundColor($r('app.color.dashboard_surface_info'))
+            .borderRadius(999)
+            .enabled(!this.isLoadingPtAssets && !this.isExecutingPrune)
+            .onClick(() => {
+              this.triggerHaptic();
+              this.refreshPtAssets();
+            })
+        }.width('100%')
+
+        if (this.isLoadingPtAssets) {
+          Row({ space: 8 }) {
+            LoadingProgress().width(20).height(20).color($r('app.color.accent_color'))
+            Text('正在分析任务列表与做种时长…').fontSize(12).fontColor($r('app.color.text_secondary'))
+          }.width('100%').justifyContent(FlexAlign.Center).padding({ top: 28, bottom: 28 })
+        } else if (this.ptAssetTab === 0) {
+          if (this.ptSiteAssets.length === 0) {
+            Text('当前服务器暂无任务数据')
+              .fontSize(13).fontColor($r('app.color.text_secondary')).padding({ top: 28, bottom: 28 })
+          } else {
+            Scroll() {
+              Column({ space: 8 }) {
+                ForEach(this.ptSiteAssets, (site: PtSiteAsset) => {
+                  Column({ space: 6 }) {
+                    Row({ space: 8 }) {
+                      Text(site.domain)
+                        .fontSize(13)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor($r('app.color.text_primary'))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1)
+
+                      Text(FormatUtils.formatFileSize(site.totalSize))
+                        .fontSize(12)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor($r('app.color.accent_color'))
+                    }.width('100%')
+
+                    // Storage share bar
+                    Stack({ alignContent: Alignment.Start }) {
+                      Row().width('100%').height(4).borderRadius(999).backgroundColor($r('app.color.dashboard_progress_track'))
+                      Row()
+                        .width(`${this.getPtTotalSize() > 0 ? Math.max(4, Math.round(site.totalSize * 100 / this.getPtTotalSize())) : 0}%`)
+                        .height(4)
+                        .borderRadius(999)
+                        .backgroundColor($r('app.color.accent_color'))
+                    }.width('100%').height(4)
+
+                    Row({ space: 8 }) {
+                      Text(`${site.seedingCount}/${site.torrentCount} 做种`)
+                        .fontSize(10).fontColor($r('app.color.text_secondary'))
+                      Text(`均分享率 ${site.avgRatio.toFixed(2)}`)
+                        .fontSize(10).fontColor($r('app.color.text_secondary'))
+                      Text(`↑ ${FormatUtils.formatSpeed(site.currentUpSpeed)}`)
+                        .fontSize(10)
+                        .fontColor(site.currentUpSpeed > 0 ? $r('app.color.upload_color') : $r('app.color.text_hint'))
+                      Blank()
+                      if (site.errorCount > 0) {
+                        Text(`${site.errorCount} 异常`)
+                          .fontSize(10).fontWeight(FontWeight.Bold).fontColor($r('app.color.error_color'))
+                          .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+                          .backgroundColor($r('app.color.dashboard_surface_danger')).borderRadius(6)
+                      }
+                    }.width('100%')
+                  }
+                  .width('100%')
+                  .padding(11)
+                  .backgroundColor($r('app.color.modal_input_bg'))
+                  .border({ width: 1, color: $r('app.color.dashboard_border_soft') })
+                  .borderRadius(12)
+                }, (site: PtSiteAsset) => `${site.domain}_${site.torrentCount}_${site.totalSize}`)
+              }.width('100%')
+            }
+            .constraintSize({ maxHeight: 330 }).scrollBar(BarState.Off)
+          }
+        } else {
+          // Smart Prune Policy Presets
+          Row({ space: 6 }) {
+            ForEach(['宽松 3天/1.0', '标准 7天/1.0', '严格 14天/2.0'], (label: string, idx: number) => {
+              Text(label)
+                .layoutWeight(1)
+                .textAlign(TextAlign.Center)
+                .height(30)
+                .fontSize(11)
+                .fontWeight(this.prunePresetIndex === idx ? FontWeight.Bold : FontWeight.Medium)
+                .fontColor(this.prunePresetIndex === idx ? $r('app.color.tab_active_fg') : $r('app.color.text_secondary'))
+                .backgroundColor(this.prunePresetIndex === idx ? $r('app.color.accent_color') : $r('app.color.modal_input_bg'))
+                .borderRadius(999)
+                .onClick(() => {
+                  this.triggerHaptic();
+                  this.prunePresetIndex = idx;
+                  this.recomputePruneCandidates();
+                })
+            }, (label: string, idx: number) => `${idx}_${label}`)
+          }.width('100%')
+
+          Text('自动跳过活跃上传及含 keep / 保种 / hr 标签的任务，保障 0 H&R 风险')
+            .fontSize(10).fontColor($r('app.color.text_hint')).width('100%')
+
+          if (this.pruneCandidates.length === 0) {
+            Column({ space: 6 }) {
+              SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+                .fontSize(26)
+                .fontColor([$r('app.color.success_color')])
+              Text('当前策略下无待清理死种')
+                .fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary'))
+              Text('所有已完成任务均在活跃保种期内，可切换“宽松”档位查看更多')
+                .fontSize(11).fontColor($r('app.color.text_hint'))
+            }
+            .width('100%').padding({ top: 24, bottom: 24 }).alignItems(HorizontalAlign.Center)
+          } else {
+            Row({ space: 8 }) {
+              Text(`可安全释盘 ${FormatUtils.formatFileSize(PtAssetAnalyzer.computeTotalReclaimable(this.pruneCandidates))}`)
+                .fontSize(12).fontWeight(FontWeight.Bold).fontColor($r('app.color.accent_color'))
+              Blank()
+              Text(this.selectedPruneHashes.length === this.pruneCandidates.length ? '取消全选' : '全选')
+                .fontSize(11).fontWeight(FontWeight.Medium).fontColor($r('app.color.accent_color'))
+                .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                .backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
+                .onClick(() => {
+                  this.triggerHaptic();
+                  this.toggleSelectAllPrune();
+                })
+            }.width('100%')
+
+            Scroll() {
+              Column({ space: 8 }) {
+                ForEach(this.pruneCandidates, (cand: PruneCandidate) => {
+                  Row({ space: 10 }) {
+                    Row() {
+                      if (this.selectedPruneHashes.includes(cand.torrent.hash)) {
+                        SymbolGlyph($r('sys.symbol.checkmark'))
+                          .fontSize(10).fontColor([Color.White]).fontWeight(FontWeight.Bold)
+                      }
+                    }
+                    .width(18).height(18).justifyContent(FlexAlign.Center).borderRadius(9)
+                    .backgroundColor(this.selectedPruneHashes.includes(cand.torrent.hash)
+                      ? $r('app.color.accent_color')
+                      : Color.Transparent)
+                    .border({ width: 1.5, color: $r('app.color.accent_color') })
+
+                    Column({ space: 3 }) {
+                      Row({ space: 6 }) {
+                        Text(cand.torrent.name)
+                          .fontSize(12).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+                          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+                        Text(FormatUtils.formatFileSize(cand.reclaimableBytes))
+                          .fontSize(11).fontWeight(FontWeight.Bold).fontColor($r('app.color.warning_color'))
+                      }.width('100%')
+
+                      Text(`${cand.siteDomain} · ${cand.safetyReason}`)
+                        .fontSize(10).fontColor($r('app.color.text_secondary'))
+                        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+                    }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+                  }
+                  .width('100%')
+                  .padding(10)
+                  .backgroundColor(this.selectedPruneHashes.includes(cand.torrent.hash)
+                    ? $r('app.color.dashboard_surface_info')
+                    : $r('app.color.modal_input_bg'))
+                  .border({
+                    width: 1,
+                    color: this.selectedPruneHashes.includes(cand.torrent.hash)
+                      ? $r('app.color.accent_color')
+                      : $r('app.color.dashboard_border_soft')
+                  })
+                  .borderRadius(12)
+                  .onClick(() => {
+                    this.triggerHaptic();
+                    this.togglePruneHash(cand.torrent.hash);
+                  })
+                }, (cand: PruneCandidate) => `${cand.torrent.hash}_${this.selectedPruneHashes.includes(cand.torrent.hash)}`)
+              }.width('100%')
+            }
+            .constraintSize({ maxHeight: 220 }).scrollBar(BarState.Off)
+
+            Row() {
+              Text('同时删除硬盘文件以释放空间')
+                .fontSize(12).fontColor($r('app.color.text_primary')).layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.pruneDeleteFiles })
+                .selectedColor($r('app.color.error_color'))
+                .onChange((isOn: boolean) => { this.pruneDeleteFiles = isOn; })
+            }.width('100%')
+
+            Button(this.isExecutingPrune
+              ? '清理中…'
+              : (this.selectedPruneHashes.length > 0
+                ? `安全清理 ${this.selectedPruneHashes.length} 项（释放 ${FormatUtils.formatFileSize(this.getSelectedPruneBytes())}）`
+                : '请勾选要清理的死种'))
+              .width('100%')
+              .height(44)
+              .fontSize(13)
+              .fontColor(Color.White)
+              .backgroundColor(this.selectedPruneHashes.length > 0 ? $r('app.color.error_color') : $r('app.color.text_hint'))
+              .borderRadius(999)
+              .enabled(this.selectedPruneHashes.length > 0 && !this.isExecutingPrune)
+              .onClick(() => {
+                this.handleExecutePrune();
+              })
+          }
+        }
       }
       .width('100%')
     }
