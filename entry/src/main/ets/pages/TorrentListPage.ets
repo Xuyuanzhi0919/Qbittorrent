@@ -3,11 +3,12 @@ import { hdsEffect } from '@kit.UIDesignKit';
 import { FormatUtils } from '../common/utils/FormatUtils';
 import { QbittorrentService } from '../service/QbittorrentService';
 import { TorrentInfo } from '../model/TorrentInfo';
+import { BatchTrackerResult, TrackerHealthHelper } from '../model/TrackerHealth';
 import { TorrentListItem } from '../components/TorrentListItem';
 import { AppConstants } from '../common/constants/AppConstants';
 import { AppService } from './Index';
 import { TorrentDetailPage } from './TorrentDetailPage';
-import { FloatingBottomSheet, TpAuroraBackdrop, TpBreakpoint, TpEmptyCard, TpHaptics } from '../ui';
+import { FloatingBottomSheet, TpAuroraBackdrop, TpBreakpoint, TpEmptyCard, TpHaptics, TpSegmentedControl } from '../ui';
 
 @Component
 export struct TorrentListPage {
@@ -59,6 +60,14 @@ export struct TorrentListPage {
   @State bulkShareRatioInput: string = '-2';
   @State bulkShareTimeInput: string = '-2';
   @State isSavingShareLimit: boolean = false;
+  @State @Watch('onAnySheetChanged') showBatchTrackerSheet: boolean = false;
+  @State batchTrackerMode: number = 0;
+  @State batchTrackerUrlsInput: string = '';
+  @State batchTrackerFindInput: string = '';
+  @State batchTrackerReplaceInput: string = '';
+  @State batchTrackerRemoveInput: string = '';
+  @State isSavingBatchTracker: boolean = false;
+  private readonly batchTrackerModes: string[] = ['批量添加', '替换域名/Key', '批量移除'];
   @State searchFocused: boolean = false;
   @State filterIconTick: number = 0;
   @State multiIconTick: number = 0;
@@ -96,7 +105,8 @@ export struct TorrentListPage {
 
   private onAnySheetChanged(): void {
     const anyOpen: boolean = this.showBulkActionSheet || this.showCategoryMgmtSheet ||
-      this.showSetCategorySheet || this.showTagMgmtSheet || this.showSetTagSheet || this.showShareLimitSheet;
+      this.showSetCategorySheet || this.showTagMgmtSheet || this.showSetTagSheet ||
+      this.showShareLimitSheet || this.showBatchTrackerSheet;
     AppStorage.setOrCreate('showRootTabBar', !anyOpen);
   }
 
@@ -592,8 +602,96 @@ export struct TorrentListPage {
       this.showShareLimitSheet = true;
       return;
     }
+    if (action === 'manageTracker') {
+      this.batchTrackerMode = 0;
+      this.batchTrackerUrlsInput = '';
+      this.batchTrackerFindInput = '';
+      this.batchTrackerReplaceInput = '';
+      this.batchTrackerRemoveInput = '';
+      this.showBatchTrackerSheet = true;
+      return;
+    }
     this.pendingBulkAction = action;
     this.showBulkActionSheet = true;
+  }
+
+  private async handleBatchTrackerSubmit(): Promise<void> {
+    if (this.isSavingBatchTracker || this.selectedHashes.length === 0) {
+      return;
+    }
+    const hashes: string[] = this.selectedHashes.slice();
+    if (this.batchTrackerMode === 0) {
+      const urls: string[] = TrackerHealthHelper.parseTrackerUrls(this.batchTrackerUrlsInput);
+      if (urls.length === 0) {
+        this.actionMessage = '请输入至少一个有效的 http/https/udp Tracker 地址';
+        return;
+      }
+      this.isSavingBatchTracker = true;
+      const res: BatchTrackerResult = await this.service.batchAddTrackers(hashes, urls);
+      this.isSavingBatchTracker = false;
+      this.showBatchTrackerSheet = false;
+      this.actionMessage = res.succeeded > 0
+        ? `已向 ${res.succeeded}/${res.total} 个任务添加 ${urls.length} 条 Tracker`
+        : '批量添加 Tracker 失败';
+      if (res.succeeded > 0) {
+        this.selectedHashes = [];
+        this.selectionMode = false;
+        await this.refreshData(false);
+      }
+      return;
+    }
+
+    if (this.batchTrackerMode === 1) {
+      const findText: string = this.batchTrackerFindInput.trim();
+      const replaceText: string = this.batchTrackerReplaceInput.trim();
+      if (findText.length === 0 || replaceText.length === 0) {
+        this.actionMessage = '请完整填写查找内容与替换内容';
+        return;
+      }
+      if (findText === replaceText) {
+        this.actionMessage = '查找与替换内容相同，无需变更';
+        return;
+      }
+      this.isSavingBatchTracker = true;
+      const res: BatchTrackerResult = await this.service.batchReplaceTracker(hashes, findText, replaceText);
+      this.isSavingBatchTracker = false;
+      this.showBatchTrackerSheet = false;
+      if (res.succeeded > 0) {
+        this.actionMessage = res.skipped > 0
+          ? `已替换 ${res.succeeded} 个任务（${res.skipped} 个未匹配）`
+          : `已成功替换 ${res.succeeded}/${res.total} 个任务的 Tracker`;
+        this.selectedHashes = [];
+        this.selectionMode = false;
+        await this.refreshData(false);
+      } else if (res.skipped === res.total) {
+        this.actionMessage = '所选任务中未找到匹配的 Tracker';
+      } else {
+        this.actionMessage = '批量替换 Tracker 失败';
+      }
+      return;
+    }
+
+    const matchText: string = this.batchTrackerRemoveInput.trim();
+    if (matchText.length === 0) {
+      this.actionMessage = '请输入需要移除的 Tracker 域名或关键词';
+      return;
+    }
+    this.isSavingBatchTracker = true;
+    const res: BatchTrackerResult = await this.service.batchRemoveTrackers(hashes, matchText);
+    this.isSavingBatchTracker = false;
+    this.showBatchTrackerSheet = false;
+    if (res.succeeded > 0) {
+      this.actionMessage = res.skipped > 0
+        ? `已从 ${res.succeeded} 个任务移除匹配 Tracker（${res.skipped} 个未匹配）`
+        : `已从 ${res.succeeded}/${res.total} 个任务移除匹配 Tracker`;
+      this.selectedHashes = [];
+      this.selectionMode = false;
+      await this.refreshData(false);
+    } else if (res.skipped === res.total) {
+      this.actionMessage = '所选任务中未找到匹配的 Tracker';
+    } else {
+      this.actionMessage = '批量移除 Tracker 失败';
+    }
   }
 
   private cancelBulkAction(): void {
@@ -988,7 +1086,7 @@ export struct TorrentListPage {
         .opacity(this.contentOpacity)
         .translate({ y: this.contentOffsetY })
         .blur(this.showBulkActionSheet || this.showCategoryMgmtSheet || this.showSetCategorySheet ||
-          this.showTagMgmtSheet || this.showSetTagSheet || this.showShareLimitSheet ? 16 : 0)
+          this.showTagMgmtSheet || this.showSetTagSheet || this.showShareLimitSheet || this.showBatchTrackerSheet ? 16 : 0)
         .animation({ duration: 220, curve: Curve.EaseOut })
       } else {
         Column() {
@@ -999,7 +1097,7 @@ export struct TorrentListPage {
         .opacity(this.contentOpacity)
         .translate({ y: this.contentOffsetY })
         .blur(this.showBulkActionSheet || this.showCategoryMgmtSheet || this.showSetCategorySheet ||
-          this.showTagMgmtSheet || this.showSetTagSheet || this.showShareLimitSheet ? 16 : 0)
+          this.showTagMgmtSheet || this.showSetTagSheet || this.showShareLimitSheet || this.showBatchTrackerSheet ? 16 : 0)
         .animation({ duration: 220, curve: Curve.EaseOut })
       }
 
@@ -1020,6 +1118,9 @@ export struct TorrentListPage {
       }
       if (this.showShareLimitSheet) {
         this.bulkShareLimitSheet()
+      }
+      if (this.showBatchTrackerSheet) {
+        this.batchTrackerSheet()
       }
     }
     .width('100%')
@@ -1624,6 +1725,26 @@ export struct TorrentListPage {
         .borderRadius(999)
         .onClick(() => {
           this.requestBulkAction('setShareLimits');
+        })
+
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.dot_radiowaves_left_and_right'))
+            .fontSize(14)
+            .fontColor([$r('app.color.accent_color')])
+          Text('Tracker')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.accent_color'))
+        }
+        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .backgroundColor($r('app.color.dashboard_surface_info'))
+        .border({
+          width: 1,
+          color: $r('app.color.dashboard_border')
+        })
+        .borderRadius(999)
+        .onClick(() => {
+          this.requestBulkAction('manageTracker');
         })
 
         Row({ space: 6 }) {
@@ -2408,6 +2529,112 @@ export struct TorrentListPage {
           .width('100%').height(46).fontSize(14).fontColor($r('app.color.tab_active_fg'))
           .backgroundColor($r('app.color.accent_color')).borderRadius(999).enabled(!this.isSavingShareLimit)
           .onClick(() => { this.handleBulkSetShareLimits(); })
+      }
+      .width('100%')
+    }
+  }
+
+  @Builder
+  batchTrackerSheet() {
+    FloatingBottomSheet({
+      onDismiss: () => {
+        if (!this.isSavingBatchTracker) {
+          this.showBatchTrackerSheet = false;
+        }
+      }
+    }) {
+      Column({ space: 14 }) {
+        Row() {
+          Text(`批量 Tracker 管理（${this.selectedHashes.length} 项）`)
+            .fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+          Blank()
+          Text('关闭').fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_secondary'))
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .backgroundColor($r('app.color.modal_input_bg')).borderRadius(999)
+            .onClick(() => {
+              if (!this.isSavingBatchTracker) {
+                this.showBatchTrackerSheet = false;
+              }
+            })
+        }.width('100%')
+
+        TpSegmentedControl({
+          items: this.batchTrackerModes,
+          selectedIndex: this.batchTrackerMode,
+          onSelect: (idx: number) => {
+            this.batchTrackerMode = idx;
+          }
+        })
+
+        if (this.batchTrackerMode === 0) {
+          Column({ space: 6 }) {
+            Text('每行一条 Tracker 地址（支持 http / https / udp）')
+              .fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
+            TextArea({
+              placeholder: '例如：\nudp://tracker.opentrackr.org:1337/announce\nhttps://tracker.example.com/announce',
+              text: this.batchTrackerUrlsInput
+            })
+              .height(108)
+              .fontSize(13)
+              .borderRadius(12)
+              .backgroundColor($r('app.color.modal_input_bg'))
+              .border({ width: 1, color: $r('app.color.dashboard_border') })
+              .fontColor($r('app.color.text_primary'))
+              .onChange((val: string) => {
+                this.batchTrackerUrlsInput = val;
+              })
+          }
+        } else if (this.batchTrackerMode === 1) {
+          Column({ space: 10 }) {
+            Text('支持 PT 站点域名迁移或 Passkey 批量换绑，将按子串精确替换匹配项')
+              .fontSize(11).fontColor($r('app.color.text_hint')).width('100%')
+            Column({ space: 6 }) {
+              Text('查找内容（旧域名或旧 Passkey）').fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
+              TextInput({ placeholder: '如 old-tracker.example.com 或旧 passkey', text: this.batchTrackerFindInput })
+                .height(44).borderRadius(12)
+                .backgroundColor($r('app.color.modal_input_bg'))
+                .border({ width: 1, color: $r('app.color.dashboard_border') })
+                .fontColor($r('app.color.text_primary'))
+                .onChange((val: string) => { this.batchTrackerFindInput = val; })
+            }
+            Column({ space: 6 }) {
+              Text('替换为（新域名或新 Passkey）').fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
+              TextInput({ placeholder: '如 new-tracker.example.com 或新 passkey', text: this.batchTrackerReplaceInput })
+                .height(44).borderRadius(12)
+                .backgroundColor($r('app.color.modal_input_bg'))
+                .border({ width: 1, color: $r('app.color.dashboard_border') })
+                .fontColor($r('app.color.text_primary'))
+                .onChange((val: string) => { this.batchTrackerReplaceInput = val; })
+            }
+          }
+        } else {
+          Column({ space: 6 }) {
+            Text('移除包含以下域名或关键词的 Tracker（留空不会执行）')
+              .fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
+            TextInput({ placeholder: '如 dead-tracker.org 或完整 announce 地址', text: this.batchTrackerRemoveInput })
+              .height(44).borderRadius(12)
+              .backgroundColor($r('app.color.modal_input_bg'))
+              .border({ width: 1, color: $r('app.color.dashboard_border') })
+              .fontColor($r('app.color.text_primary'))
+              .onChange((val: string) => { this.batchTrackerRemoveInput = val; })
+          }
+        }
+
+        Button(this.isSavingBatchTracker
+          ? '批量处理中...'
+          : (this.batchTrackerMode === 0
+            ? '批量添加到选中任务'
+            : (this.batchTrackerMode === 1 ? '批量替换匹配 Tracker' : '批量移除匹配 Tracker')))
+          .width('100%')
+          .height(46)
+          .fontSize(14)
+          .fontColor(Color.White)
+          .backgroundColor(this.batchTrackerMode === 2 ? $r('app.color.error_color') : $r('app.color.accent_color'))
+          .borderRadius(999)
+          .enabled(!this.isSavingBatchTracker)
+          .onClick(() => {
+            this.handleBatchTrackerSubmit();
+          })
       }
       .width('100%')
     }

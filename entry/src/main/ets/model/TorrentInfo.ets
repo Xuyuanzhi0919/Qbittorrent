@@ -28,6 +28,7 @@ export class TorrentInfo {
   max_seeding_time: number = -1;
   ratio_limit: number = -2;
   seeding_time_limit: number = -2;
+  tracker: string = '';
 
   getShareLimitSummary(): string {
     const r: number = this.ratio_limit !== -2 ? this.ratio_limit : this.max_ratio;
@@ -188,6 +189,9 @@ export class TorrentInfo {
     if (TorrentInfo.hasField(json, 'seeding_time_limit')) {
       this.seeding_time_limit = TorrentInfo.readNumberAllowNegative(json['seeding_time_limit']);
     }
+    if (TorrentInfo.hasField(json, 'tracker')) {
+      this.tracker = TorrentInfo.readString(json['tracker']);
+    }
   }
 
   static copyFrom(source: TorrentInfo): TorrentInfo {
@@ -221,6 +225,7 @@ export class TorrentInfo {
     t.max_seeding_time = source.max_seeding_time;
     t.ratio_limit = source.ratio_limit;
     t.seeding_time_limit = source.seeding_time_limit;
+    t.tracker = source.tracker;
     return t;
   }
 
