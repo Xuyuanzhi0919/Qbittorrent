@@ -12,6 +12,8 @@ import { ServerLogEntry, PeerLogEntry, ServerLogType } from '../model/ServerLogE
 import { TorrentInfo } from '../model/TorrentInfo';
 import { TmdbConfig } from '../model/MediaInfo';
 import { TmdbService, TmdbTestResult } from '../service/TmdbService';
+import { MediaServerConfig, MediaServerType } from '../model/MediaServerModel';
+import { MediaServerActionResult, MediaServerService } from '../service/MediaServerService';
 import {
   PruneCandidate,
   PrunePolicy,
@@ -68,10 +70,22 @@ export struct SettingsPage {
   @State @Watch('onAnySheetChanged') showTrackerHealthSheet: boolean = false;
   @State @Watch('onAnySheetChanged') showTmdbConfigSheet: boolean = false;
   @State @Watch('onAnySheetChanged') showPtAssetSheet: boolean = false;
+  @State @Watch('onAnySheetChanged') showMediaServerSheet: boolean = false;
   @State logsIconTick: number = 0;
   @State healthIconTick: number = 0;
   @State tmdbIconTick: number = 0;
   @State ptAssetIconTick: number = 0;
+  @State mediaServerIconTick: number = 0;
+  @State mediaServerSummaryText: string = 'Emby / Jellyfin / Plex 刮削与一键观影';
+  @State mediaServerTypeIndex: number = 0; // 0=Emby, 1=Jellyfin, 2=Plex
+  @State mediaServerUrlInput: string = '';
+  @State mediaServerKeyInput: string = '';
+  @State mediaServerAutoRefresh: boolean = true;
+  @State mediaServerNasRootInput: string = '';
+  @State mediaServerPlayBaseInput: string = '';
+  @State mediaServerTestStatus: string = '';
+  @State isTestingMediaServer: boolean = false;
+  @State isSavingMediaServer: boolean = false;
   @State ptAssetTab: number = 0; // 0 = 站点资产, 1 = 智能清盘
   @State isLoadingPtAssets: boolean = false;
   @State ptAllTorrents: TorrentInfo[] = [];
@@ -164,7 +178,85 @@ export struct SettingsPage {
     this.downloadHistory = await store.loadDownloadHistory();
     this.savedServers = await this.connectionManager.refreshSavedServers();
     await this.refreshTmdbSummary();
+    await this.refreshMediaServerSummary();
     await this.loadServerVersions();
+  }
+
+  private async refreshMediaServerSummary(): Promise<void> {
+    const svc: MediaServerService = MediaServerService.getInstance();
+    await svc.ensureInitialized();
+    const cfg: MediaServerConfig = svc.getConfig();
+    if (cfg.isServerConfigured()) {
+      this.mediaServerSummaryText = `${cfg.getServerTypeLabel()} 已联动${cfg.autoRefreshOnComplete ? ' · 下完自动入库' : ''}`;
+    } else if (cfg.hasPlayMapping()) {
+      this.mediaServerSummaryText = '已配置 WebDAV/SMB 一键观影映射';
+    } else {
+      this.mediaServerSummaryText = 'Emby / Jellyfin / Plex 刮削与一键观影';
+    }
+  }
+
+  private async openMediaServerSheet(): Promise<void> {
+    const svc: MediaServerService = MediaServerService.getInstance();
+    await svc.ensureInitialized();
+    const cfg: MediaServerConfig = svc.getConfig();
+    this.mediaServerTypeIndex = cfg.serverType === 'jellyfin' ? 1 : (cfg.serverType === 'plex' ? 2 : 0);
+    this.mediaServerUrlInput = cfg.serverUrl;
+    this.mediaServerKeyInput = cfg.apiKey;
+    this.mediaServerAutoRefresh = cfg.autoRefreshOnComplete;
+    this.mediaServerNasRootInput = cfg.nasRootPath;
+    this.mediaServerPlayBaseInput = cfg.playBaseUrl;
+    this.mediaServerTestStatus = '';
+    this.showMediaServerSheet = true;
+  }
+
+  private buildMediaServerConfigFromInputs(): MediaServerConfig {
+    const cfg: MediaServerConfig = new MediaServerConfig();
+    const types: MediaServerType[] = ['emby', 'jellyfin', 'plex'];
+    cfg.serverType = types[this.mediaServerTypeIndex] || 'emby';
+    cfg.serverUrl = this.mediaServerUrlInput.trim();
+    cfg.apiKey = this.mediaServerKeyInput.trim();
+    cfg.autoRefreshOnComplete = this.mediaServerAutoRefresh;
+    cfg.nasRootPath = this.mediaServerNasRootInput.trim();
+    cfg.playBaseUrl = this.mediaServerPlayBaseInput.trim();
+    return cfg;
+  }
+
+  private async handleTestMediaServer(): Promise<void> {
+    if (this.isTestingMediaServer) {
+      return;
+    }
+    this.isTestingMediaServer = true;
+    this.mediaServerTestStatus = '正在测试媒体库连接…';
+    const res: MediaServerActionResult = await MediaServerService.getInstance().testConnection(
+      this.buildMediaServerConfigFromInputs()
+    );
+    this.isTestingMediaServer = false;
+    this.mediaServerTestStatus = res.message;
+  }
+
+  private async handleTriggerMediaScanNow(): Promise<void> {
+    if (this.isTestingMediaServer) {
+      return;
+    }
+    this.isTestingMediaServer = true;
+    const res: MediaServerActionResult = await MediaServerService.getInstance().triggerLibraryRefresh(
+      this.buildMediaServerConfigFromInputs()
+    );
+    this.isTestingMediaServer = false;
+    this.mediaServerTestStatus = res.message;
+    this.showActionMessage(res.message);
+  }
+
+  private async handleSaveMediaServerConfig(): Promise<void> {
+    if (this.isSavingMediaServer) {
+      return;
+    }
+    this.isSavingMediaServer = true;
+    await MediaServerService.getInstance().updateConfig(this.buildMediaServerConfigFromInputs());
+    await this.refreshMediaServerSummary();
+    this.isSavingMediaServer = false;
+    this.showMediaServerSheet = false;
+    this.showActionMessage('已保存媒体库与观影联动配置');
   }
 
   private async refreshTmdbSummary(): Promise<void> {
@@ -449,7 +541,8 @@ export struct SettingsPage {
     AppStorage.setOrCreate('showRootTabBar',
       !this.showDisconnectConfirm && !this.showServerListSheet && !this.showServerPrefsSheet &&
       !this.showFeedbackSheet && !this.showHistorySheet && !this.showServerLogsSheet &&
-      !this.showTrackerHealthSheet && !this.showTmdbConfigSheet && !this.showPtAssetSheet);
+      !this.showTrackerHealthSheet && !this.showTmdbConfigSheet && !this.showPtAssetSheet &&
+      !this.showMediaServerSheet);
   }
 
   private onOpenPtPruneRequested(): void {
@@ -1045,7 +1138,8 @@ export struct SettingsPage {
       .backgroundColor(Color.Transparent)
       .blur(this.showDisconnectConfirm || this.showServerListSheet || this.showServerPrefsSheet ||
         this.showFeedbackSheet || this.showHistorySheet || this.showServerLogsSheet ||
-        this.showTrackerHealthSheet || this.showTmdbConfigSheet || this.showPtAssetSheet ? 16 : 0)
+        this.showTrackerHealthSheet || this.showTmdbConfigSheet || this.showPtAssetSheet ||
+        this.showMediaServerSheet ? 16 : 0)
       .animation({ duration: 220, curve: Curve.EaseOut })
 
       Column() {
@@ -1083,6 +1177,9 @@ export struct SettingsPage {
       }
       if (this.showPtAssetSheet) {
         this.ptAssetSheet()
+      }
+      if (this.showMediaServerSheet) {
+        this.mediaServerSheet()
       }
     }
     .width('100%')
@@ -1271,6 +1368,15 @@ export struct SettingsPage {
       this.settingsRow('影音海报与 TMDB 刮削', this.tmdbSummaryText, $r('sys.symbol.play_fill'), this.tmdbIconTick, () => {
         this.tmdbIconTick += 1;
         this.openTmdbConfigSheet();
+      })
+
+      Divider()
+        .color($r('app.color.dashboard_border_soft'))
+        .margin({ left: 58 })
+
+      this.settingsRow('媒体库联动与一键观影', this.mediaServerSummaryText, $r('sys.symbol.link'), this.mediaServerIconTick, () => {
+        this.mediaServerIconTick += 1;
+        this.openMediaServerSheet();
       })
 
       Divider()
@@ -2858,6 +2964,117 @@ export struct SettingsPage {
               })
           }
         }
+      }
+      .width('100%')
+    }
+  }
+
+  @Builder
+  mediaServerSheet() {
+    FloatingBottomSheet({
+      onDismiss: () => {
+        if (!this.isSavingMediaServer) {
+          this.showMediaServerSheet = false;
+        }
+      }
+    }) {
+      Column({ space: 12 }) {
+        TpSheetHeader({
+          title: '媒体库联动与一键观影',
+          subtitle: '下载完成自动通知媒体库刮削入库，详情页一键直达观影',
+          onClose: () => {
+            if (!this.isSavingMediaServer) {
+              this.showMediaServerSheet = false;
+            }
+          }
+        })
+
+        TpSegmentedControl({
+          items: ['Emby', 'Jellyfin', 'Plex'],
+          selectedIndex: this.mediaServerTypeIndex,
+          controlHeight: 36,
+          fontSize: 12,
+          onSelect: (idx: number) => {
+            this.mediaServerTypeIndex = idx;
+          }
+        })
+
+        Column({ space: 6 }) {
+          Text('媒体服务器地址').fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
+          TpFormField({
+            placeholder: '如 http://192.168.1.10:8096 或 https://emby.example.com',
+            value: this.mediaServerUrlInput,
+            inputHeight: 40,
+            onValueChange: (v: string) => { this.mediaServerUrlInput = v; }
+          })
+        }
+
+        Column({ space: 6 }) {
+          Text(this.mediaServerTypeIndex === 2 ? 'X-Plex-Token' : 'API Key').fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
+          TextInput({ placeholder: '在媒体服务器后台生成的 API Key / Token', text: this.mediaServerKeyInput })
+            .type(InputType.Password)
+            .height(42)
+            .borderRadius(12)
+            .backgroundColor($r('app.color.modal_input_bg'))
+            .border({ width: 1, color: $r('app.color.dashboard_border') })
+            .fontColor($r('app.color.text_primary'))
+            .onChange((v: string) => { this.mediaServerKeyInput = v; })
+        }
+
+        Row() {
+          Text('任务下载完成自动触发媒体库扫描')
+            .fontSize(12).fontColor($r('app.color.text_primary')).layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: this.mediaServerAutoRefresh })
+            .selectedColor($r('app.color.accent_color'))
+            .onChange((v: boolean) => { this.mediaServerAutoRefresh = v; })
+        }.width('100%')
+
+        Divider().color($r('app.color.dashboard_border_soft'))
+
+        Column({ space: 6 }) {
+          Text('可选：NAS 路径 → WebDAV / SMB 观影映射').fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).width('100%')
+          TpFormField({
+            placeholder: 'NAS 保存根目录（如 /downloads/movies）',
+            value: this.mediaServerNasRootInput,
+            inputHeight: 38,
+            onValueChange: (v: string) => { this.mediaServerNasRootInput = v; }
+          })
+          TpFormField({
+            placeholder: '映射观影前缀（如 https://nas:5006/movies 或 smb://...）',
+            value: this.mediaServerPlayBaseInput,
+            inputHeight: 38,
+            onValueChange: (v: string) => { this.mediaServerPlayBaseInput = v; }
+          })
+        }
+
+        if (this.mediaServerTestStatus.length > 0) {
+          Text(this.mediaServerTestStatus)
+            .fontSize(12)
+            .fontColor(this.mediaServerTestStatus.includes('成功') || this.mediaServerTestStatus.includes('已通知')
+              ? $r('app.color.success_color')
+              : $r('app.color.warning_color'))
+            .width('100%')
+        }
+
+        Row({ space: 8 }) {
+          Button(this.isTestingMediaServer ? '测试中…' : '测试连接')
+            .layoutWeight(1).height(40).fontSize(12).fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.accent_color')).backgroundColor($r('app.color.dashboard_surface_info')).borderRadius(999)
+            .enabled(!this.isTestingMediaServer && !this.isSavingMediaServer)
+            .onClick(() => { this.handleTestMediaServer(); })
+
+          Button('立即扫描入库')
+            .layoutWeight(1).height(40).fontSize(12).fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary')).backgroundColor($r('app.color.modal_input_bg')).borderRadius(999)
+            .enabled(!this.isTestingMediaServer && !this.isSavingMediaServer)
+            .onClick(() => { this.handleTriggerMediaScanNow(); })
+        }.width('100%')
+
+        Button(this.isSavingMediaServer ? '保存中…' : '保存配置')
+          .width('100%').height(44).fontSize(14).fontColor(Color.White)
+          .backgroundColor($r('app.color.accent_color')).borderRadius(999)
+          .enabled(!this.isSavingMediaServer)
+          .onClick(() => { this.handleSaveMediaServerConfig(); })
       }
       .width('100%')
     }

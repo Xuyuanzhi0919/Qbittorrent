@@ -5,6 +5,7 @@ import { ServerConfig } from '../model/ServerConfig';
 import { DownloadTemplate } from '../model/DownloadTemplate';
 import { DownloadHistoryRecord } from '../model/DownloadHistoryRecord';
 import { TmdbConfig, TmdbMetadata } from '../model/MediaInfo';
+import { MediaServerConfig } from '../model/MediaServerModel';
 import { Logger } from '../common/utils/Logger';
 
 export class PreferencesStore {
@@ -557,6 +558,37 @@ export class PreferencesStore {
       return await this.prefs.get('live_progress_enabled', true) as boolean;
     } catch (err) {
       return true;
+    }
+  }
+
+  async saveMediaServerConfig(config: MediaServerConfig): Promise<void> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return;
+    }
+    try {
+      await this.prefs.put('media_server_config', JSON.stringify(config.toJson()));
+      await this.prefs.flush();
+    } catch (err) {
+      Logger.error('Failed to save media_server_config: ' + JSON.stringify(err));
+    }
+  }
+
+  async loadMediaServerConfig(): Promise<MediaServerConfig> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return new MediaServerConfig();
+    }
+    try {
+      const raw: string = await this.prefs.get('media_server_config', '') as string;
+      if (raw.length === 0) {
+        return new MediaServerConfig();
+      }
+      const parsed: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
+      return MediaServerConfig.fromJson(parsed);
+    } catch (err) {
+      Logger.error('Failed to load media_server_config: ' + JSON.stringify(err));
+      return new MediaServerConfig();
     }
   }
 
