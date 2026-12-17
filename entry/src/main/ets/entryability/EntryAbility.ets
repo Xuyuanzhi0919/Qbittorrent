@@ -18,7 +18,24 @@ export default class EntryAbility extends UIAbility {
     } catch (err) {
       hilog.error(DOMAIN, TAG, 'Failed to set colorMode: %{public}s', JSON.stringify(err));
     }
-    PreferencesStore.getInstance().init(this.context);
+    PreferencesStore.getInstance().init(this.context).then(async () => {
+      const savedTheme: number = await PreferencesStore.getInstance().loadThemeModeIndex();
+      try {
+        const mode: ConfigurationConstant.ColorMode = savedTheme === 1
+          ? ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT
+          : (savedTheme === 2
+            ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK
+            : ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
+        this.context.getApplicationContext().setColorMode(mode);
+        if (savedTheme === 1) {
+          AppStorage.setOrCreate('darkMode', false);
+        } else if (savedTheme === 2) {
+          AppStorage.setOrCreate('darkMode', true);
+        }
+      } catch (_e) {
+        // ignore
+      }
+    });
     AppStorage.setOrCreate('isAppForeground', true);
     this.handleIncomingWant(want);
     hilog.info(DOMAIN, TAG, 'Ability onCreate');

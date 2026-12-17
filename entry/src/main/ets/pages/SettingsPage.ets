@@ -162,6 +162,7 @@ export struct SettingsPage {
     AppStorage.setOrCreate('pollingInterval', this.pollingInterval);
     this.appLockEnabled = await store.loadAppLockEnabled();
     this.liveProgressEnabled = await store.loadLiveProgressEnabled();
+    this.themeModeIndex = await store.loadThemeModeIndex();
     this.downloadHistory = await store.loadDownloadHistory();
     this.savedServers = await this.connectionManager.refreshSavedServers();
     await this.refreshTmdbSummary();
@@ -281,6 +282,12 @@ export struct SettingsPage {
   private applyThemeMode(index: number): void {
     this.triggerHaptic();
     this.themeModeIndex = index;
+    PreferencesStore.getInstance().saveThemeModeIndex(index);
+    if (index === 1) {
+      AppStorage.setOrCreate('darkMode', false);
+    } else if (index === 2) {
+      AppStorage.setOrCreate('darkMode', true);
+    }
     try {
       const hostContext = this.getUIContext().getHostContext();
       if (hostContext) {

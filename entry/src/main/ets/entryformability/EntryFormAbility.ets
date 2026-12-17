@@ -8,15 +8,18 @@ import { Logger } from '../common/utils/Logger';
 export default class EntryFormAbility extends FormExtensionAbility {
   onAddForm(want: Want): formBindingData.FormBindingData {
     const formId: string = this.extractFormId(want);
+    const isWide: boolean = this.extractIsWideDimension(want);
     if (formId.length > 0) {
-      this.registerAndRefreshForm(formId);
+      this.registerAndRefreshForm(formId, isWide);
     }
-    return formBindingData.createFormBindingData(WidgetDataHelper.createDefaultSnapshot());
+    const initial: WidgetSnapshot = WidgetDataHelper.createDefaultSnapshot();
+    initial.isWideCard = isWide;
+    return formBindingData.createFormBindingData(initial);
   }
 
   onCastToNormalForm(formId: string): void {
     if (formId.length > 0) {
-      this.registerAndRefreshForm(formId);
+      this.pushCachedSnapshotToForm(formId);
     }
   }
 
@@ -44,7 +47,15 @@ export default class EntryFormAbility extends FormExtensionAbility {
     return typeof raw === 'string' ? raw : '';
   }
 
-  private async registerAndRefreshForm(formId: string): Promise<void> {
+  private extractIsWideDimension(want: Want): boolean {
+    if (!want || !want.parameters) {
+      return false;
+    }
+    const dim: Object | undefined = want.parameters[formInfo.FormParam.DIMENSION_KEY];
+    return typeof dim === 'number' && dim === formInfo.FormDimension.Dimension_2_4;
+  }
+
+  private async registerAndRefreshForm(formId: string, isWide: boolean): Promise<void> {
     try {
       const store: PreferencesStore = PreferencesStore.getInstance();
       await store.init(this.context);
@@ -52,6 +63,13 @@ export default class EntryFormAbility extends FormExtensionAbility {
       if (!ids.includes(formId)) {
         ids.push(formId);
         await store.saveWidgetFormIds(ids);
+      }
+      const wideIds: string[] = await store.loadWidgetWideFormIds();
+      if (isWide && !wideIds.includes(formId)) {
+        wideIds.push(formId);
+        await store.saveWidgetWideFormIds(wideIds);
+      } else if (!isWide && wideIds.includes(formId)) {
+        await store.saveWidgetWideFormIds(wideIds.filter((id: string) => id !== formId));
       }
       await this.pushCachedSnapshotToForm(formId);
     } catch (err) {
@@ -67,6 +85,10 @@ export default class EntryFormAbility extends FormExtensionAbility {
       const ids: string[] = await store.loadWidgetFormIds();
       const next: string[] = ids.filter((id: string) => id !== formId);
       await store.saveWidgetFormIds(next);
+      const wideIds: string[] = await store.loadWidgetWideFormIds();
+      if (wideIds.includes(formId)) {
+        await store.saveWidgetWideFormIds(wideIds.filter((id: string) => id !== formId));
+      }
     } catch (err) {
       const bizErr = err as BusinessError;
       Logger.warn(`EntryFormAbility unregisterForm failed: code=${bizErr.code}`);
@@ -82,6 +104,8 @@ export default class EntryFormAbility extends FormExtensionAbility {
       await store.init(this.context);
       const raw: string = await store.loadWidgetSnapshot();
       const snapshot: WidgetSnapshot = WidgetDataHelper.parseSnapshot(raw);
+      const wideIds: string[] = await store.loadWidgetWideFormIds();
+      snapshot.isWideCard = wideIds.includes(formId);
       const bindingData: formBindingData.FormBindingData = formBindingData.createFormBindingData(snapshot);
       await formProvider.updateForm(formId, bindingData);
     } catch (err) {
