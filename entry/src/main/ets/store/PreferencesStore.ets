@@ -318,6 +318,45 @@ export class PreferencesStore {
     }
   }
 
+  async saveWidgetWideFormIds(wideFormIds: string[]): Promise<void> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return;
+    }
+    try {
+      await this.prefs.put('widget_wide_form_ids', JSON.stringify(wideFormIds));
+      await this.prefs.flush();
+    } catch (err) {
+      Logger.error('Failed to save widget_wide_form_ids: ' + JSON.stringify(err));
+    }
+  }
+
+  async loadWidgetWideFormIds(): Promise<string[]> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return [];
+    }
+    try {
+      const raw: string = await this.prefs.get('widget_wide_form_ids', '') as string;
+      if (raw.length === 0) {
+        return [];
+      }
+      const arr: Object = JSON.parse(raw) as Object;
+      if (!Array.isArray(arr)) {
+        return [];
+      }
+      const out: string[] = [];
+      for (const item of arr as Object[]) {
+        if (typeof item === 'string' && (item as string).length > 0) {
+          out.push(item as string);
+        }
+      }
+      return out;
+    } catch (_err) {
+      return [];
+    }
+  }
+
   async loadWidgetFormIds(): Promise<string[]> {
     await this.waitForInit();
     if (this.prefs === null) {
@@ -557,6 +596,33 @@ export class PreferencesStore {
       return await this.prefs.get('live_progress_enabled', true) as boolean;
     } catch (err) {
       return true;
+    }
+  }
+
+  async saveThemeModeIndex(index: number): Promise<void> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return;
+    }
+    try {
+      const normalized: number = index === 1 || index === 2 ? index : 0;
+      await this.prefs.put('theme_mode_index', normalized);
+      await this.prefs.flush();
+    } catch (err) {
+      Logger.error('Failed to save theme_mode_index: ' + JSON.stringify(err));
+    }
+  }
+
+  async loadThemeModeIndex(): Promise<number> {
+    await this.waitForInit();
+    if (this.prefs === null) {
+      return 0;
+    }
+    try {
+      const raw: number = await this.prefs.get('theme_mode_index', 0) as number;
+      return raw === 1 || raw === 2 ? raw : 0;
+    } catch (err) {
+      return 0;
     }
   }
 

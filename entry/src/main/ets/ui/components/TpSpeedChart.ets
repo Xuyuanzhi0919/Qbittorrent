@@ -42,8 +42,15 @@ export struct TpSpeedChart {
     const ulPeak: number = TpChartMath.computePeak(this.ulSamples);
     const maxVal: number = Math.max(1024, dlPeak, ulPeak) * 1.15;
 
-    this.drawSeries(this.ulSamples, maxVal, w, padTop, usableH, '#16A34A', 'rgba(22,163,74,0.18)', 'rgba(22,163,74,0.0)');
-    this.drawSeries(this.dlSamples, maxVal, w, padTop, usableH, '#0A59F7', 'rgba(10,89,247,0.22)', 'rgba(10,89,247,0.0)');
+    const ulStroke: string = this.darkMode ? '#4ADE80' : '#16A34A';
+    const ulFillTop: string = this.darkMode ? 'rgba(74,222,128,0.22)' : 'rgba(22,163,74,0.18)';
+    const ulFillBottom: string = this.darkMode ? 'rgba(74,222,128,0.0)' : 'rgba(22,163,74,0.0)';
+    const dlStroke: string = this.darkMode ? '#60A5FA' : '#0A59F7';
+    const dlFillTop: string = this.darkMode ? 'rgba(96,165,250,0.26)' : 'rgba(10,89,247,0.22)';
+    const dlFillBottom: string = this.darkMode ? 'rgba(96,165,250,0.0)' : 'rgba(10,89,247,0.0)';
+
+    this.drawSeries(this.ulSamples, maxVal, w, padTop, usableH, ulStroke, ulFillTop, ulFillBottom);
+    this.drawSeries(this.dlSamples, maxVal, w, padTop, usableH, dlStroke, dlFillTop, dlFillBottom);
   }
 
   private drawSeries(

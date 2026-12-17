@@ -19,7 +19,7 @@ import {
   TpTopBar,
   TpSegmentedControl,
   TpFloatingBackTop,
-  TpToastBanner,
+  TpToast,
   TpEmptyCard,
   TpGlassCard,
   TpDialogActions,
@@ -131,15 +131,7 @@ export struct SearchPage {
   }
 
   private showToast(msg: string): void {
-    if (this.toastTimer !== -1) {
-      clearTimeout(this.toastTimer);
-      this.toastTimer = -1;
-    }
-    this.actionMessage = msg;
-    this.toastTimer = setTimeout(() => {
-      this.actionMessage = '';
-      this.toastTimer = -1;
-    }, 2600);
+    TpToast.show(msg);
   }
 
   private hasAnyModalOpen(): boolean {
@@ -922,11 +914,6 @@ export struct SearchPage {
         .width('100%')
         .justifyContent(FlexAlign.End)
         .hitTestBehavior(HitTestMode.Transparent)
-
-        // Lightweight floating glass toast
-        if (!this.hasAnyModalOpen()) {
-          TpToastBanner({ message: this.actionMessage, bottomOffset: 26 })
-        }
 
         // Plugin Manager & Catalog Sheet
         if (this.showPluginsSheet) {

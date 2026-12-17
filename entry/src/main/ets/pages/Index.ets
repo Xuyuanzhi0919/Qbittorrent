@@ -16,7 +16,7 @@ import { DownloadTemplate } from '../model/DownloadTemplate';
 import { TorrentInfo } from '../model/TorrentInfo';
 import { curves, window } from '@kit.ArkUI';
 import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
-import { FloatingBottomSheet, TpBreakpoint, TpHaptics, TpToastBanner } from '../ui';
+import { FloatingBottomSheet, TpBreakpoint, TpHaptics, TpToast, TpToastHost } from '../ui';
 
 // 全局服务实例
 export class AppService {
@@ -81,8 +81,6 @@ struct Index {
   @State quickDropTemplates: DownloadTemplate[] = [];
   @State selectedQuickTemplateId: string = '';
   @State isPushingQuickDrop: boolean = false;
-  @State rootToastMessage: string = '';
-  private rootToastTimer: number = -1;
   private tabsController: HdsTabsController = new HdsTabsController();
   aboutToAppear(): void {
     AppStorage.setOrCreate('isConnected', false);
@@ -102,6 +100,7 @@ struct Index {
     AppStorage.setOrCreate('widgetQuickActionToken', 0);
     AppStorage.setOrCreate('openPtPruneToken', 0);
     AppStorage.setOrCreate('tmdbConfigVersion', 0);
+    TpToast.initStorage();
     AppStorage.setOrCreate('lastBackgroundTime', 0);
     AppStorage.setOrCreate('foregroundResumeToken', 0);
     AppStorage.setOrCreate('appLockEnabled', false);
@@ -213,14 +212,7 @@ struct Index {
   }
 
   private showRootToast(message: string): void {
-    this.rootToastMessage = message;
-    if (this.rootToastTimer !== -1) {
-      clearTimeout(this.rootToastTimer);
-    }
-    this.rootToastTimer = setTimeout(() => {
-      this.rootToastMessage = '';
-      this.rootToastTimer = -1;
-    }, 2200);
+    TpToast.show(message);
   }
 
   private onWidgetQuickActionReceived(): void {
@@ -635,16 +627,7 @@ struct Index {
         }
       }
 
-      if (this.rootToastMessage.length > 0) {
-        Column() {
-          TpToastBanner({ message: this.rootToastMessage, bottomOffset: Math.max(24, this.bottomAvoidHeight) + 74 })
-        }
-        .width('100%')
-        .height('100%')
-        .justifyContent(FlexAlign.End)
-        .alignItems(HorizontalAlign.Center)
-        .hitTestBehavior(HitTestMode.None)
-      }
+      TpToastHost()
     }
     .width('100%')
     .height('100%')

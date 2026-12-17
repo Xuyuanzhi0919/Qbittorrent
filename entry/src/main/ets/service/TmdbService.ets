@@ -21,6 +21,7 @@ export class TmdbService {
 
   private config: TmdbConfig = new TmdbConfig();
   private cache: Map<string, TmdbMetadata> = new Map<string, TmdbMetadata>();
+  private verifiedLocalFiles: Set<string> = new Set<string>();
   private inFlight: Set<string> = new Set<string>();
   private initialized: boolean = false;
   private initPromise: Promise<void> | null = null;
@@ -87,6 +88,7 @@ export class TmdbService {
   async clearCache(): Promise<void> {
     await this.ensureInitialized();
     this.cache.clear();
+    this.verifiedLocalFiles.clear();
     await PreferencesStore.getInstance().saveTmdbCache([]);
     // Clean local downloaded poster files
     try {
@@ -125,8 +127,12 @@ export class TmdbService {
       return '';
     }
     if (meta.localPosterPath.length > 0) {
+      if (this.verifiedLocalFiles.has(meta.localPosterPath)) {
+        return `file://${meta.localPosterPath}`;
+      }
       try {
         if (fileIo.accessSync(meta.localPosterPath)) {
+          this.verifiedLocalFiles.add(meta.localPosterPath);
           return `file://${meta.localPosterPath}`;
         }
       } catch (_e) {

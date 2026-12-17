@@ -5,7 +5,7 @@
     { "name": "card_background", "value": "#191C22" },
     { "name": "text_primary", "value": "#F1F5F9" },
     { "name": "text_secondary", "value": "#94A3B8" },
-    { "name": "text_hint", "value": "#64748B" },
+    { "name": "text_hint", "value": "#7E8DA3" },
     { "name": "accent_color", "value": "#5291FF" },
     { "name": "download_color", "value": "#5291FF" },
     { "name": "upload_color", "value": "#4ADE80" },
@@ -79,7 +79,7 @@
     { "name": "modal_surface_bg", "value": "#E0171D28" },
     { "name": "modal_surface_top", "value": "#E61B2536" },
     { "name": "modal_surface_bottom", "value": "#EB141922" },
-    { "name": "modal_surface_border", "value": "#26FFFFFF" },
+    { "name": "modal_surface_border", "value": "#30FFFFFF" },
     { "name": "modal_shadow", "value": "#7A000000" },
     { "name": "modal_handle", "value": "#5994A3B8" },
     { "name": "modal_input_bg", "value": "#8C0F141D" }

@@ -35,11 +35,11 @@ export struct TpPieceHeatmap {
     for (let i: number = 0; i < buckets.length; i++) {
       const state: number = buckets[i];
       if (state === 2) {
-        this.ctx.fillStyle = '#16A34A';
+        this.ctx.fillStyle = this.darkMode ? '#4ADE80' : '#16A34A';
       } else if (state === 1) {
-        this.ctx.fillStyle = '#0A59F7';
+        this.ctx.fillStyle = this.darkMode ? '#60A5FA' : '#0A59F7';
       } else {
-        this.ctx.fillStyle = this.darkMode ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.10)';
+        this.ctx.fillStyle = this.darkMode ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)';
       }
       const x: number = i * (cellW + gap);
       this.ctx.fillRect(x, 0, cellW, h);
@@ -76,11 +76,11 @@ export struct TpPieceHeatmap {
 
       Row({ space: 12 }) {
         Row({ space: 4 }) {
-          Row().width(7).height(7).borderRadius(2).backgroundColor('#16A34A')
+          Row().width(7).height(7).borderRadius(2).backgroundColor($r('app.color.success_color'))
           Text(`已完成 ${this.getSummary().downloaded}`).fontSize(10).fontColor($r('app.color.text_hint'))
         }
         Row({ space: 4 }) {
-          Row().width(7).height(7).borderRadius(2).backgroundColor('#0A59F7')
+          Row().width(7).height(7).borderRadius(2).backgroundColor($r('app.color.accent_color'))
           Text(`下载中 ${this.getSummary().downloading}`).fontSize(10).fontColor($r('app.color.text_hint'))
         }
         Row({ space: 4 }) {

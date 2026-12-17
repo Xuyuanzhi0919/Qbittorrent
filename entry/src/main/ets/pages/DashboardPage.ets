@@ -11,7 +11,7 @@ import { AppService } from './Index';
 import { motion } from '@kit.MultimodalAwarenessKit';
 
 import { ProgressBar } from '../components/ProgressBar';
-import { FloatingBottomSheet, CenterAlertDialog, TpAuroraBackdrop, TpBreakpoint, TpFormField, TpGlassCard, TpSpeedChart, TpChartMath, TpHaptics } from '../ui';
+import { FloatingBottomSheet, CenterAlertDialog, TpAuroraBackdrop, TpBreakpoint, TpFormField, TpGlassCard, TpSpeedChart, TpChartMath, TpHaptics, TpToast } from '../ui';
 
 @Component
 export struct DashboardPage {
@@ -312,14 +312,7 @@ export struct DashboardPage {
   }
 
   private showActionMessage(message: string): void {
-    this.actionMessage = message;
-    if (this.actionMessageTimer !== -1) {
-      clearTimeout(this.actionMessageTimer);
-    }
-    this.actionMessageTimer = setTimeout(() => {
-      this.actionMessage = '';
-      this.actionMessageTimer = -1;
-    }, 2200);
+    TpToast.show(message);
   }
 
   private requestDeleteTorrent(hash: string): void {
@@ -708,9 +701,6 @@ export struct DashboardPage {
         Scroll() {
           Column() {
             Column({ space: 10 }) {
-              if (this.actionMessage.length > 0) {
-                this.actionBanner()
-              }
               this.headerSection()
               if (TpBreakpoint.isWide(this.windowBreakpoint)) {
                 Row({ space: 12 }) {
@@ -1028,26 +1018,56 @@ export struct DashboardPage {
   }
 
   @Builder
-  heroSection() {
+  heroGlassBackdrop() {
     Stack({ alignContent: Alignment.TopEnd }) {
-      // Subtle ambient radial sheen inside Hero card
+      Image($r('app.media.tp_hero_glass_bg'))
+        .width('100%')
+        .height('100%')
+        .objectFit(ImageFit.Cover)
+
+      // Left-to-right cobalt scrim guaranteeing high contrast for live speed digits
       Row()
-        .width(170)
-        .height(170)
-        .borderRadius(85)
+        .width('100%')
+        .height('100%')
+        .linearGradient({
+          angle: 90,
+          colors: [['#7A08266E', 0], ['#3D0A3A9C', 0.52], ['#1408266E', 1]]
+        })
+
+      // Top & bottom subtle vertical vignette matching hero-wave composition
+      Row()
+        .width('100%')
+        .height('100%')
+        .linearGradient({
+          angle: 0,
+          colors: [['#9904184D', 0], ['#0004184D', 0.42], ['#0004184D', 0.65], ['#5504184D', 1]]
+        })
+
+      // Gentle breathing ambient glow harmonized with the 3D crystal sculpture
+      Row()
+        .width(150)
+        .height(150)
+        .borderRadius(75)
         .backgroundColor('#60A5FA')
-        .opacity(this.ambientBreath ? 0.28 : 0.14)
+        .opacity(this.ambientBreath ? 0.22 : 0.08)
         .scale({ x: this.ambientBreath ? 1.12 : 0.94, y: this.ambientBreath ? 1.12 : 0.94 })
-        .blur(40)
-        .position({ x: '62%', y: -48 })
+        .blur(38)
+        .position({ x: '62%', y: -42 })
         .animation({
           duration: 3200,
           curve: Curve.EaseInOut,
           iterations: -1,
           playMode: PlayMode.Alternate
         })
+    }
+    .width('100%')
+    .height('100%')
+    .clip(true)
+  }
 
-      Column({ space: 6 }) {
+  @Builder
+  heroSection() {
+    Column({ space: 6 }) {
         Row() {
           Row({ space: 6 }) {
             Row()
@@ -1172,22 +1192,24 @@ export struct DashboardPage {
           )
         }
       }
-      .width('100%').alignItems(HorizontalAlign.Start).padding({ left: 18, right: 18, top: 16, bottom: 15 })
-    }
-    .width('100%')
-    .borderRadius(24)
-    .clip(true)
-    .linearGradient({ angle: 145, colors: [['#0A59F7', 0], ['#1D4ED8', 0.58], ['#1E3A8A', 1]] })
-    .shadow({ radius: 22, color: '#380A59F7', offsetY: 10 })
-    .opacity(this.heroOpacity)
-    .scale({ x: this.heroScale, y: this.heroScale })
-    .translate({ y: this.heroOffsetY })
-    .onClick(() => {
-      this.triggerHaptic('haptic.effect.soft');
-      this.getUIContext().animateTo({ curve: curves.springMotion(0.34, 0.84) }, () => {
-        this.showStats = !this.showStats;
-      });
-    })
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 18, right: 18, top: 16, bottom: 15 })
+      .borderRadius(24)
+      .clip(true)
+      .backgroundColor('#0A369D')
+      .background(this.heroGlassBackdrop())
+      .border({ width: 1, color: '#33FFFFFF' })
+      .shadow({ radius: 22, color: '#380A59F7', offsetY: 10 })
+      .opacity(this.heroOpacity)
+      .scale({ x: this.heroScale, y: this.heroScale })
+      .translate({ y: this.heroOffsetY })
+      .onClick(() => {
+        this.triggerHaptic('haptic.effect.soft');
+        this.getUIContext().animateTo({ curve: curves.springMotion(0.34, 0.84) }, () => {
+          this.showStats = !this.showStats;
+        });
+      })
   }
 
   @Builder

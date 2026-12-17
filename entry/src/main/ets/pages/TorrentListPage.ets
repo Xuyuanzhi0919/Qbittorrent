@@ -14,7 +14,7 @@ import { PreferencesStore } from '../store/PreferencesStore';
 import { AppConstants } from '../common/constants/AppConstants';
 import { AppService } from './Index';
 import { TorrentDetailPage } from './TorrentDetailPage';
-import { FloatingBottomSheet, TpAuroraBackdrop, TpBreakpoint, TpEmptyCard, TpHaptics, TpSegmentedControl } from '../ui';
+import { FloatingBottomSheet, TpAuroraBackdrop, TpBreakpoint, TpEmptyCard, TpHaptics, TpSegmentedControl, TpToast } from '../ui';
 
 @Component
 export struct TorrentListPage {
@@ -49,7 +49,7 @@ export struct TorrentListPage {
   @Provide('listSelectedHashes') selectedHashes: string[] = [];
   @State @Watch('onAnySheetChanged') showBulkActionSheet: boolean = false;
   @State pendingBulkAction: string = '';
-  @State actionMessage: string = '';
+  @State @Watch('onActionMessageChanged') actionMessage: string = '';
   @State headerVisible: boolean = true;
   @State categories: string[] = [];
   @State @Watch('onAnySheetChanged') showCategoryMgmtSheet: boolean = false;
@@ -197,6 +197,14 @@ export struct TorrentListPage {
   aboutToDisappear(): void {
     this.stopAutoRefresh();
     AppStorage.setOrCreate('showRootTabBar', true);
+  }
+
+  private onActionMessageChanged(): void {
+    if (this.actionMessage.length > 0) {
+      const msg: string = this.actionMessage;
+      this.actionMessage = '';
+      TpToast.show(msg);
+    }
   }
 
   private onAnySheetChanged(): void {
@@ -1023,9 +1031,6 @@ export struct TorrentListPage {
           Column({ space: 12 }) {
             this.headerSection()
             this.queueSummaryStrip()
-            if (this.actionMessage.length > 0) {
-              this.actionBanner()
-            }
 
             this.toolbarSection()
             this.segmentSection()
@@ -1180,6 +1185,7 @@ export struct TorrentListPage {
             Row().width('100%').height(this.rootTabBarReserveHeight + 16)
           }
         }
+        .cachedCount(6)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
         .padding({ left: 16, right: 16, top: 0, bottom: 0 })

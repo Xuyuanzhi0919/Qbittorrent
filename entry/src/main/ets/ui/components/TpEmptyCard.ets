@@ -8,6 +8,7 @@ export struct TpEmptyCard {
   @Prop title: string = '暂无数据';
   @Prop subtitle: string = '';
   @Prop actionLabel: string = '';
+  @StorageProp('darkMode') darkMode: boolean = false;
   onAction: () => void = () => {};
 
   private cardMod: TpCardModifier = new TpCardModifier(TpRadius.CARD_LG, true, false);
@@ -15,17 +16,29 @@ export struct TpEmptyCard {
 
   build() {
     Column({ space: 12 }) {
-      Row() {
-        SymbolGlyph(this.icon)
-          .fontSize(26)
-          .fontColor([$r('app.color.accent_color')])
+      // Bespoke 3D Frosted Glass Transparent Sculpture (native base/dark PNG switching)
+      Stack({ alignContent: Alignment.BottomEnd }) {
+        Image($r('app.media.tp_empty_glass'))
+          .width('100%')
+          .height('100%')
+          .objectFit(ImageFit.Contain)
+
+        Row() {
+          SymbolGlyph(this.icon)
+            .fontSize(13)
+            .fontColor([Color.White])
+        }
+        .width(24)
+        .height(24)
+        .borderRadius(12)
+        .backgroundColor($r('app.color.accent_color'))
+        .border({ width: 1.5, color: $r('app.color.card_background') })
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center)
+        .margin({ right: 6, bottom: 6 })
       }
-      .width(56)
-      .height(56)
-      .borderRadius(28)
-      .backgroundColor($r('app.color.dashboard_surface_info'))
-      .justifyContent(FlexAlign.Center)
-      .alignItems(VerticalAlign.Center)
+      .width(104)
+      .height(104)
 
       Text(this.title)
         .fontSize(16)

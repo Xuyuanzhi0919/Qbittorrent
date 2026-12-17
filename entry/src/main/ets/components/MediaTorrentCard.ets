@@ -130,9 +130,9 @@ export struct MediaTorrentCard {
           .width('100%')
           .height('100%')
           .objectFit(ImageFit.Cover)
-          .scale({ x: 1.16, y: 1.16 })
-          .blur(32)
-          .saturate(1.3)
+          .scale({ x: 1.14, y: 1.14 })
+          .blur(24)
+          .saturate(1.28)
 
         // Horizontal left-to-right liquid glass scrim tailored for landscape cards
         Row()
@@ -297,11 +297,11 @@ export struct MediaTorrentCard {
                 .fontWeight(this.isHighlightSpec(badge) ? FontWeight.Bold : FontWeight.Medium)
                 .fontColor(this.hasPosterBackdrop()
                   ? (this.isHighlightSpec(badge) ? '#FDE047' : '#F1F5F9')
-                  : (this.isHighlightSpec(badge) ? '#B45309' : $r('app.color.accent_color')))
+                  : (this.isHighlightSpec(badge) ? $r('app.color.warning_color') : $r('app.color.accent_color')))
                 .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .backgroundColor(this.hasPosterBackdrop()
                   ? (this.isHighlightSpec(badge) ? '#38F59E0B' : '#24FFFFFF')
-                  : (this.isHighlightSpec(badge) ? '#26F59E0B' : $r('app.color.dashboard_surface_info')))
+                  : (this.isHighlightSpec(badge) ? $r('app.color.dashboard_surface_warning') : $r('app.color.dashboard_surface_info')))
                 .border({
                   width: this.hasPosterBackdrop() ? 0.5 : 0,
                   color: this.isHighlightSpec(badge) ? '#66FDE047' : '#33FFFFFF'

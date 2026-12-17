@@ -4,6 +4,7 @@ import { PreferencesStore } from '../store/PreferencesStore';
 import { TransferInfo } from '../model/TransferInfo';
 import { TorrentInfo } from '../model/TorrentInfo';
 import { FormatUtils } from '../common/utils/FormatUtils';
+import { MediaTitleParser } from '../common/utils/MediaTitleParser';
 import { Logger } from '../common/utils/Logger';
 
 export interface WidgetSnapshot {
@@ -15,6 +16,7 @@ export interface WidgetSnapshot {
   topTaskProgress: number;
   serverStatus: string;
   updatedTime: string;
+  isWideCard?: boolean;
 }
 
 export class WidgetDataHelper {
@@ -64,12 +66,18 @@ export class WidgetDataHelper {
       }
     }
 
+    let displayTaskName: string = '当前无下载任务';
+    if (topTorrent !== null) {
+      const parsed = MediaTitleParser.parse(topTorrent.name);
+      displayTaskName = parsed.cleanTitle.length > 0 ? parsed.cleanTitle : topTorrent.name;
+    }
+
     return {
       dlSpeedText: FormatUtils.formatSpeed(dlSpeed),
       ulSpeedText: FormatUtils.formatSpeed(ulSpeed),
       activeCount: activeCount,
       totalCount: torrents.length,
-      topTaskName: topTorrent !== null ? topTorrent.name : '当前无下载任务',
+      topTaskName: displayTaskName,
       topTaskProgress: topTorrent !== null ? Math.round(Math.max(0, Math.min(1, topTorrent.progress)) * 100) : 0,
       serverStatus: statusText,
       updatedTime: `${hh}:${mm}`
@@ -112,10 +120,22 @@ export class WidgetDataHelper {
     if (formIds.length === 0) {
       return;
     }
+    const wideIds: string[] = await store.loadWidgetWideFormIds();
 
-    const bindingData: formBindingData.FormBindingData = formBindingData.createFormBindingData(snapshot);
     for (const formId of formIds) {
       try {
+        const perFormSnapshot: WidgetSnapshot = {
+          dlSpeedText: snapshot.dlSpeedText,
+          ulSpeedText: snapshot.ulSpeedText,
+          activeCount: snapshot.activeCount,
+          totalCount: snapshot.totalCount,
+          topTaskName: snapshot.topTaskName,
+          topTaskProgress: snapshot.topTaskProgress,
+          serverStatus: snapshot.serverStatus,
+          updatedTime: snapshot.updatedTime,
+          isWideCard: wideIds.includes(formId)
+        };
+        const bindingData: formBindingData.FormBindingData = formBindingData.createFormBindingData(perFormSnapshot);
         await formProvider.updateForm(formId, bindingData);
       } catch (err) {
         const bizErr = err as BusinessError;

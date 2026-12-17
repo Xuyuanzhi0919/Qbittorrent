@@ -36,11 +36,11 @@ import {
   TpAuroraBackdrop,
   TpBreakpoint,
   TpSegmentedControl,
-  TpToastBanner,
   TpSheetHeader,
   TpDialogActions,
   TpFormField,
-  TpHaptics
+  TpHaptics,
+  TpToast
 } from '../ui';
 
 @Component
@@ -162,6 +162,7 @@ export struct SettingsPage {
     AppStorage.setOrCreate('pollingInterval', this.pollingInterval);
     this.appLockEnabled = await store.loadAppLockEnabled();
     this.liveProgressEnabled = await store.loadLiveProgressEnabled();
+    this.themeModeIndex = await store.loadThemeModeIndex();
     this.downloadHistory = await store.loadDownloadHistory();
     this.savedServers = await this.connectionManager.refreshSavedServers();
     await this.refreshTmdbSummary();
@@ -281,6 +282,12 @@ export struct SettingsPage {
   private applyThemeMode(index: number): void {
     this.triggerHaptic();
     this.themeModeIndex = index;
+    PreferencesStore.getInstance().saveThemeModeIndex(index);
+    if (index === 1) {
+      AppStorage.setOrCreate('darkMode', false);
+    } else if (index === 2) {
+      AppStorage.setOrCreate('darkMode', true);
+    }
     try {
       const hostContext = this.getUIContext().getHostContext();
       if (hostContext) {
@@ -994,14 +1001,7 @@ export struct SettingsPage {
   }
 
   private showActionMessage(message: string): void {
-    this.actionMessage = message;
-    if (this.actionMessageTimer !== -1) {
-      clearTimeout(this.actionMessageTimer);
-    }
-    this.actionMessageTimer = setTimeout(() => {
-      this.actionMessage = '';
-      this.actionMessageTimer = -1;
-    }, 1800);
+    TpToast.show(message);
   }
 
   private getStatusColor(): Resource {
@@ -1067,15 +1067,6 @@ export struct SettingsPage {
         this.showFeedbackSheet || this.showHistorySheet || this.showServerLogsSheet ||
         this.showTrackerHealthSheet || this.showTmdbConfigSheet || this.showPtAssetSheet ? 16 : 0)
       .animation({ duration: 220, curve: Curve.EaseOut })
-
-      Column() {
-        TpToastBanner({ message: this.actionMessage, bottomOffset: this.rootTabBarReserveHeight + 16 })
-      }
-      .width('100%')
-      .height('100%')
-      .justifyContent(FlexAlign.End)
-      .alignItems(HorizontalAlign.Center)
-      .hitTestBehavior(HitTestMode.None)
 
       if (this.showDisconnectConfirm) {
         this.disconnectConfirmDialog()

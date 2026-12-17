@@ -115,9 +115,9 @@ export struct MediaSeriesGroupCard {
           .width('100%')
           .height('100%')
           .objectFit(ImageFit.Cover)
-          .scale({ x: 1.16, y: 1.16 })
-          .blur(34)
-          .saturate(1.3)
+          .scale({ x: 1.14, y: 1.14 })
+          .blur(24)
+          .saturate(1.28)
 
         Row()
           .width('100%')
@@ -256,11 +256,11 @@ export struct MediaSeriesGroupCard {
                   .fontWeight(FontWeight.Bold)
                   .fontColor(this.hasPosterBackdrop()
                     ? (this.unit.primaryMeta.resolution === '4K' ? '#FDE047' : '#F1F5F9')
-                    : (this.unit.primaryMeta.resolution === '4K' ? '#B45309' : $r('app.color.accent_color')))
+                    : (this.unit.primaryMeta.resolution === '4K' ? $r('app.color.warning_color') : $r('app.color.accent_color')))
                   .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                   .backgroundColor(this.hasPosterBackdrop()
                     ? (this.unit.primaryMeta.resolution === '4K' ? '#38F59E0B' : '#24FFFFFF')
-                    : (this.unit.primaryMeta.resolution === '4K' ? '#26F59E0B' : $r('app.color.dashboard_surface_info')))
+                    : (this.unit.primaryMeta.resolution === '4K' ? $r('app.color.dashboard_surface_warning') : $r('app.color.dashboard_surface_info')))
                   .borderRadius(6)
               }
 
