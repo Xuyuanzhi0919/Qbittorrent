@@ -21,6 +21,25 @@ export struct MediaSeriesGroupCard {
   onOpenEpisode?: (hash: string) => void;
   onToggleSelectEpisode?: (hash: string) => void;
   onToggleGroupPause?: (hashes: string[], shouldResume: boolean) => void;
+  onManualMatchPoster?: () => void;
+
+  @Builder
+  groupContextMenu() {
+    Menu() {
+      MenuItem({ content: '手动匹配剧集海报' })
+        .onClick(() => {
+          if (this.onManualMatchPoster) {
+            this.onManualMatchPoster();
+          }
+        })
+      MenuItem({ content: this.unit.allPaused ? '继续全部剧集' : '暂停全部剧集' })
+        .onClick(() => {
+          if (this.onToggleGroupPause) {
+            this.onToggleGroupPause(this.unit.getHashes(), this.unit.allPaused);
+          }
+        })
+    }
+  }
 
   private hasPosterBackdrop(): boolean {
     return this.posterUrl.trim().length > 0;
@@ -320,6 +339,7 @@ export struct MediaSeriesGroupCard {
             this.expanded = !this.expanded;
           });
         })
+        .bindContextMenu(this.groupContextMenu(), ResponseType.LongPress)
 
         // Expanded Episodes List
         if (this.expanded) {

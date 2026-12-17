@@ -12,7 +12,6 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppConstants } from '../common/constants/AppConstants';
 import { PreferencesStore } from '../store/PreferencesStore';
 import { AppLockService } from '../service/AppLockService';
-import { MediaServerService } from '../service/MediaServerService';
 import { DownloadTemplate } from '../model/DownloadTemplate';
 import { TorrentInfo } from '../model/TorrentInfo';
 import { curves, window } from '@kit.ArkUI';
@@ -60,7 +59,7 @@ export class AppService {
 @Component
 struct Index {
   @State navPathStack: NavPathStack = new NavPathStack();
-  @StorageLink('currentTabIndex') currentTabIndex: number = 0;
+  @StorageLink('currentTabIndex') @Watch('onCurrentTabIndexChanged') currentTabIndex: number = 0;
   @StorageLink('downloadTabScrollToTopToken') downloadTabScrollToTopToken: number = 0;
   @StorageLink('torrentListRefreshToken') torrentListRefreshToken: number = 0;
   @StorageLink('isConnected') @Watch('onConnectedChanged') isConnected: boolean = false;
@@ -101,6 +100,8 @@ struct Index {
     AppStorage.setOrCreate('widgetNavToken', 0);
     AppStorage.setOrCreate('pendingWidgetQuickAction', '');
     AppStorage.setOrCreate('widgetQuickActionToken', 0);
+    AppStorage.setOrCreate('openPtPruneToken', 0);
+    AppStorage.setOrCreate('tmdbConfigVersion', 0);
     AppStorage.setOrCreate('lastBackgroundTime', 0);
     AppStorage.setOrCreate('foregroundResumeToken', 0);
     AppStorage.setOrCreate('appLockEnabled', false);
@@ -150,7 +151,6 @@ struct Index {
   private async initApp(): Promise<void> {
     const savedInterval: number = await PreferencesStore.getInstance().loadPollingInterval();
     AppStorage.setOrCreate('pollingInterval', savedInterval);
-    MediaServerService.getInstance().ensureInitialized();
     const lockEnabled: boolean = await PreferencesStore.getInstance().loadAppLockEnabled();
     this.appLockEnabled = lockEnabled;
     if (lockEnabled) {
@@ -204,6 +204,14 @@ struct Index {
     }
   }
 
+  private onCurrentTabIndexChanged(): void {
+    try {
+      this.tabsController.changeIndex(this.currentTabIndex);
+    } catch (_err) {
+      // Ignore if tabs not mounted yet
+    }
+  }
+
   private showRootToast(message: string): void {
     this.rootToastMessage = message;
     if (this.rootToastTimer !== -1) {
@@ -234,6 +242,7 @@ struct Index {
       if (res.success) {
         const enabled: boolean = await service.fetchSpeedLimitsMode();
         this.showRootToast(enabled ? '已开启备用限速（龟速模式）' : '已恢复全速下载');
+        await service.fetchTorrentList();
         AppStorage.setOrCreate('torrentListRefreshToken', Date.now());
       } else {
         this.showRootToast('切换限速模式失败');
@@ -260,6 +269,7 @@ struct Index {
       } else {
         this.showRootToast('当前无待切换状态的任务');
       }
+      await service.fetchTorrentList();
       AppStorage.setOrCreate('torrentListRefreshToken', Date.now());
     }
   }
