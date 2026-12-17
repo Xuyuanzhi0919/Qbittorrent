@@ -9,6 +9,13 @@ import { ServerPreferences } from '../model/ServerPreferences';
 import { ServerStatusSnapshot } from '../model/ServerStatusSnapshot';
 import { DownloadHistoryRecord } from '../model/DownloadHistoryRecord';
 import { ServerLogEntry, PeerLogEntry, ServerLogType } from '../model/ServerLogEntry';
+import { TorrentInfo } from '../model/TorrentInfo';
+import {
+  BatchTrackerResult,
+  HealthScanReport,
+  TrackerDomainSummary,
+  TrackerHealthItem
+} from '../model/TrackerHealth';
 import { AppLockService } from '../service/AppLockService';
 import { PreferencesStore } from '../store/PreferencesStore';
 import { AppConstants } from '../common/constants/AppConstants';
@@ -47,7 +54,20 @@ export struct SettingsPage {
   @State @Watch('onAnySheetChanged') showFeedbackSheet: boolean = false;
   @State @Watch('onAnySheetChanged') showHistorySheet: boolean = false;
   @State @Watch('onAnySheetChanged') showServerLogsSheet: boolean = false;
+  @State @Watch('onAnySheetChanged') showTrackerHealthSheet: boolean = false;
   @State logsIconTick: number = 0;
+  @State healthIconTick: number = 0;
+  @State trackerHealthTab: number = 0; // 0 = 异常巡检, 1 = Tracker 域名
+  @State healthIssueFilter: number = 0; // 0 = 全部, 1 = Tracker 异常, 2 = 错误/缺失, 3 = 无种停滞
+  @State isScanningHealth: boolean = false;
+  @State healthScanDone: number = 0;
+  @State healthScanTotal: number = 0;
+  @State healthReport: HealthScanReport = new HealthScanReport();
+  @State isRunningHealthAction: boolean = false;
+  @State domainReplaceTarget: string = '';
+  @State domainReplaceHashes: string[] = [];
+  @State domainReplaceFindInput: string = '';
+  @State domainReplaceNewInput: string = '';
   @State serverLogsTab: number = 0; // 0 = 主日志, 1 = 封禁 IP
   @State serverLogLevelFilter: number = 0; // 0 = 全部, 1 = 警告/严重, 2 = 仅严重
   @State serverLogQuery: string = '';
@@ -310,7 +330,137 @@ export struct SettingsPage {
   private onAnySheetChanged(): void {
     AppStorage.setOrCreate('showRootTabBar',
       !this.showDisconnectConfirm && !this.showServerListSheet && !this.showServerPrefsSheet &&
-      !this.showFeedbackSheet && !this.showHistorySheet && !this.showServerLogsSheet);
+      !this.showFeedbackSheet && !this.showHistorySheet && !this.showServerLogsSheet &&
+      !this.showTrackerHealthSheet);
+  }
+
+  private async openTrackerHealthSheet(): Promise<void> {
+    if (!this.isConnected) {
+      this.showActionMessage('请先连接 qBittorrent 服务器');
+      return;
+    }
+    this.domainReplaceTarget = '';
+    this.showTrackerHealthSheet = true;
+    await this.runHealthScan();
+  }
+
+  private async runHealthScan(): Promise<void> {
+    if (this.isScanningHealth) {
+      return;
+    }
+    this.isScanningHealth = true;
+    this.healthScanDone = 0;
+    this.healthScanTotal = 0;
+    const torrents: TorrentInfo[] = await this.service.fetchTorrentList('all', 'added_on');
+    this.healthScanTotal = torrents.length;
+    const report: HealthScanReport = await this.service.scanTorrentHealth(
+      torrents,
+      (done: number, total: number) => {
+        this.healthScanDone = done;
+        this.healthScanTotal = total;
+      }
+    );
+    this.healthReport = report;
+    this.isScanningHealth = false;
+  }
+
+  private getFilteredHealthIssues(): TrackerHealthItem[] {
+    return this.healthReport.issues.filter((item: TrackerHealthItem) => {
+      if (this.healthIssueFilter === 1) {
+        return item.issueType === 'trackerError';
+      }
+      if (this.healthIssueFilter === 2) {
+        return item.issueType === 'error' || item.issueType === 'missingFiles';
+      }
+      if (this.healthIssueFilter === 3) {
+        return item.issueType === 'stalledNoSeeds';
+      }
+      return true;
+    });
+  }
+
+  private getErrorIssueHashes(): string[] {
+    const hashes: string[] = [];
+    for (let i: number = 0; i < this.healthReport.issues.length; i++) {
+      const item: TrackerHealthItem = this.healthReport.issues[i];
+      if (item.issueType === 'error' || item.issueType === 'missingFiles') {
+        hashes.push(item.hash);
+      }
+    }
+    return hashes;
+  }
+
+  private async handleReannounceHealthIssues(hashes: string[]): Promise<void> {
+    if (this.isRunningHealthAction || hashes.length === 0) {
+      return;
+    }
+    this.isRunningHealthAction = true;
+    const ok: boolean = await this.service.reannounceTorrents(hashes);
+    this.isRunningHealthAction = false;
+    this.showActionMessage(ok ? `已向 ${hashes.length} 个任务发送重新汇报` : '重新汇报失败');
+  }
+
+  private async handleRecheckErrorIssues(): Promise<void> {
+    const hashes: string[] = this.getErrorIssueHashes();
+    if (this.isRunningHealthAction || hashes.length === 0) {
+      return;
+    }
+    this.isRunningHealthAction = true;
+    const ok: boolean = await this.service.recheckTorrents(hashes);
+    this.isRunningHealthAction = false;
+    this.showActionMessage(ok ? `已对 ${hashes.length} 个错误任务发起强制校验` : '强制校验失败');
+  }
+
+  private openDomainReplace(summary: TrackerDomainSummary): void {
+    this.domainReplaceTarget = summary.domain;
+    this.domainReplaceHashes = summary.hashes.slice();
+    this.domainReplaceFindInput = summary.domain;
+    this.domainReplaceNewInput = '';
+  }
+
+  private async confirmDomainReplace(): Promise<void> {
+    if (this.isRunningHealthAction || this.domainReplaceHashes.length === 0) {
+      return;
+    }
+    const findText: string = this.domainReplaceFindInput.trim();
+    const newText: string = this.domainReplaceNewInput.trim();
+    if (findText.length === 0 || newText.length === 0) {
+      this.showActionMessage('请填写查找内容与新域名/新 Passkey');
+      return;
+    }
+    if (findText === newText) {
+      this.showActionMessage('替换前后内容一致');
+      return;
+    }
+    this.isRunningHealthAction = true;
+    const res: BatchTrackerResult = await this.service.batchReplaceTracker(
+      this.domainReplaceHashes,
+      findText,
+      newText
+    );
+    this.isRunningHealthAction = false;
+    this.domainReplaceTarget = '';
+    this.showActionMessage(res.succeeded > 0
+      ? `已替换 ${res.succeeded}/${res.total} 个任务的 Tracker`
+      : '未匹配或替换失败');
+    if (res.succeeded > 0) {
+      await this.runHealthScan();
+    }
+  }
+
+  private async handleRemoveDomainTrackers(summary: TrackerDomainSummary): Promise<void> {
+    if (this.isRunningHealthAction || summary.hashes.length === 0) {
+      return;
+    }
+    this.isRunningHealthAction = true;
+    const res: BatchTrackerResult = await this.service.batchRemoveTrackers(summary.hashes, summary.domain);
+    this.isRunningHealthAction = false;
+    this.showActionMessage(res.succeeded > 0
+      ? `已从 ${res.succeeded} 个任务移除 ${summary.domain}`
+      : '移除 Tracker 失败');
+    if (res.succeeded > 0) {
+      await this.runHealthScan();
+    }
   }
 
   private async openServerLogsSheet(): Promise<void> {
@@ -661,7 +811,8 @@ export struct SettingsPage {
       .height('100%')
       .backgroundColor(Color.Transparent)
       .blur(this.showDisconnectConfirm || this.showServerListSheet || this.showServerPrefsSheet ||
-        this.showFeedbackSheet || this.showHistorySheet || this.showServerLogsSheet ? 16 : 0)
+        this.showFeedbackSheet || this.showHistorySheet || this.showServerLogsSheet ||
+        this.showTrackerHealthSheet ? 16 : 0)
       .animation({ duration: 220, curve: Curve.EaseOut })
 
       Column() {
@@ -690,6 +841,9 @@ export struct SettingsPage {
       }
       if (this.showServerLogsSheet) {
         this.serverLogsSheet()
+      }
+      if (this.showTrackerHealthSheet) {
+        this.trackerHealthSheet()
       }
     }
     .width('100%')
@@ -851,6 +1005,15 @@ export struct SettingsPage {
       this.settingsRow('服务端实时日志与封禁 IP', '按级别筛选排障 · 一键复制报错', $r('sys.symbol.doc_plaintext'), this.logsIconTick, () => {
         this.logsIconTick += 1;
         this.openServerLogsSheet();
+      })
+
+      Divider()
+        .color($r('app.color.dashboard_border_soft'))
+        .margin({ left: 58 })
+
+      this.settingsRow('Tracker 维护与健康巡检', '异常任务诊断 · 域名批量替换与重连', $r('sys.symbol.dot_radiowaves_left_and_right'), this.healthIconTick, () => {
+        this.healthIconTick += 1;
+        this.openTrackerHealthSheet();
       })
 
       Divider()
@@ -1671,6 +1834,344 @@ export struct SettingsPage {
               }.width('100%')
             }
             .constraintSize({ maxHeight: 340 }).scrollBar(BarState.Off)
+          }
+        }
+      }
+      .width('100%')
+    }
+  }
+
+  @Builder
+  trackerHealthSheet() {
+    FloatingBottomSheet({
+      onDismiss: () => {
+        if (!this.isRunningHealthAction) {
+          this.showTrackerHealthSheet = false;
+        }
+      }
+    }) {
+      Column({ space: 12 }) {
+        TpSheetHeader({
+          title: 'Tracker 维护与健康巡检',
+          subtitle: this.isScanningHealth
+            ? `正在巡检 ${this.healthScanDone}/${this.healthScanTotal} 个任务…`
+            : `已扫 ${this.healthReport.scannedCount} 项 · 健康 ${this.healthReport.healthyCount} · 异常 ${this.healthReport.issues.length}`,
+          onClose: () => {
+            if (!this.isRunningHealthAction) {
+              this.showTrackerHealthSheet = false;
+            }
+          }
+        })
+
+        Row({ space: 8 }) {
+          Row() {
+            TpSegmentedControl({
+              items: [`异常巡检 (${this.healthReport.issues.length})`, `Tracker 域名 (${this.healthReport.domains.length})`],
+              selectedIndex: this.trackerHealthTab,
+              controlHeight: 36,
+              fontSize: 12,
+              onSelect: (idx: number) => {
+                this.trackerHealthTab = idx;
+              }
+            })
+          }.layoutWeight(1)
+
+          Text(this.isScanningHealth ? '巡检中…' : '重新巡检')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.accent_color'))
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            .backgroundColor($r('app.color.dashboard_surface_info'))
+            .borderRadius(999)
+            .enabled(!this.isScanningHealth && !this.isRunningHealthAction)
+            .onClick(() => {
+              this.triggerHaptic();
+              this.runHealthScan();
+            })
+        }.width('100%')
+
+        if (this.isScanningHealth) {
+          Column({ space: 10 }) {
+            Row({ space: 8 }) {
+              LoadingProgress().width(20).height(20).color($r('app.color.accent_color'))
+              Text(`正在扫描任务状态与 Tracker (${this.healthScanDone}/${this.healthScanTotal})…`)
+                .fontSize(12).fontColor($r('app.color.text_secondary'))
+            }.width('100%').justifyContent(FlexAlign.Center)
+
+            if (this.healthScanTotal > 0) {
+              Progress({ value: this.healthScanDone, total: this.healthScanTotal, type: ProgressType.Linear })
+                .width('100%')
+                .height(6)
+                .color($r('app.color.accent_color'))
+                .backgroundColor($r('app.color.dashboard_progress_track'))
+            }
+          }
+          .width('100%')
+          .padding({ top: 24, bottom: 24 })
+        } else if (this.trackerHealthTab === 0) {
+          Row({ space: 6 }) {
+            ForEach(['全部', 'Tracker 异常', '错误/缺失', '无种停滞'], (label: string, idx: number) => {
+              Text(label)
+                .layoutWeight(1)
+                .textAlign(TextAlign.Center)
+                .height(30)
+                .fontSize(11)
+                .fontWeight(this.healthIssueFilter === idx ? FontWeight.Bold : FontWeight.Medium)
+                .fontColor(this.healthIssueFilter === idx ? $r('app.color.tab_active_fg') : $r('app.color.text_secondary'))
+                .backgroundColor(this.healthIssueFilter === idx ? $r('app.color.accent_color') : $r('app.color.modal_input_bg'))
+                .borderRadius(999)
+                .onClick(() => {
+                  this.triggerHaptic();
+                  this.healthIssueFilter = idx;
+                })
+            }, (label: string, idx: number) => `${idx}_${label}`)
+          }.width('100%')
+
+          if (this.getFilteredHealthIssues().length > 0) {
+            Row({ space: 8 }) {
+              Button(this.isRunningHealthAction ? '处理中…' : `全部重新汇报 (${this.getFilteredHealthIssues().length})`)
+                .layoutWeight(1)
+                .height(36)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Color.White)
+                .backgroundColor($r('app.color.accent_color'))
+                .borderRadius(999)
+                .enabled(!this.isRunningHealthAction)
+                .onClick(() => {
+                  const hashes: string[] = this.getFilteredHealthIssues().map((it: TrackerHealthItem) => it.hash);
+                  this.handleReannounceHealthIssues(hashes);
+                })
+
+              if (this.getErrorIssueHashes().length > 0) {
+                Button(`错误重检 (${this.getErrorIssueHashes().length})`)
+                  .height(36)
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.warning_color'))
+                  .backgroundColor($r('app.color.dashboard_surface_warning'))
+                  .borderRadius(999)
+                  .padding({ left: 14, right: 14 })
+                  .enabled(!this.isRunningHealthAction)
+                  .onClick(() => {
+                    this.handleRecheckErrorIssues();
+                  })
+              }
+            }.width('100%')
+
+            Scroll() {
+              Column({ space: 8 }) {
+                ForEach(this.getFilteredHealthIssues(), (item: TrackerHealthItem) => {
+                  Column({ space: 6 }) {
+                    Row({ space: 8 }) {
+                      Text(item.name)
+                        .fontSize(13)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor($r('app.color.text_primary'))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1)
+
+                      Text(item.issueLabel)
+                        .fontSize(10)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(item.issueType === 'error' || item.issueType === 'missingFiles'
+                          ? $r('app.color.error_color')
+                          : (item.issueType === 'trackerError' ? $r('app.color.warning_color') : $r('app.color.accent_color')))
+                        .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                        .backgroundColor(item.issueType === 'error' || item.issueType === 'missingFiles'
+                          ? $r('app.color.dashboard_surface_danger')
+                          : (item.issueType === 'trackerError' ? $r('app.color.dashboard_surface_warning') : $r('app.color.dashboard_surface_info')))
+                        .borderRadius(6)
+                    }.width('100%')
+
+                    Text(item.detailMessage)
+                      .fontSize(11)
+                      .fontColor($r('app.color.text_secondary'))
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+
+                    Row({ space: 8 }) {
+                      Text(`进度 ${Math.round(item.progress * 100)}% · 做种 ${item.numSeeds}`)
+                        .fontSize(10)
+                        .fontColor($r('app.color.text_hint'))
+                      Blank()
+                      Text('重连')
+                        .fontSize(11)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor($r('app.color.accent_color'))
+                        .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                        .backgroundColor($r('app.color.dashboard_surface_info'))
+                        .borderRadius(999)
+                        .onClick(() => {
+                          this.handleReannounceHealthIssues([item.hash]);
+                        })
+                      Text('详情')
+                        .fontSize(11)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor($r('app.color.text_primary'))
+                        .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                        .backgroundColor($r('app.color.card_background'))
+                        .border({ width: 1, color: $r('app.color.dashboard_border') })
+                        .borderRadius(999)
+                        .onClick(() => {
+                          this.showTrackerHealthSheet = false;
+                          AppService.pushPage('TorrentDetail', item.hash);
+                        })
+                    }.width('100%')
+                  }
+                  .width('100%')
+                  .padding(11)
+                  .backgroundColor($r('app.color.modal_input_bg'))
+                  .border({ width: 1, color: $r('app.color.dashboard_border_soft') })
+                  .borderRadius(12)
+                }, (item: TrackerHealthItem) => `${item.hash}_${item.issueType}`)
+              }.width('100%')
+            }
+            .constraintSize({ maxHeight: 310 }).scrollBar(BarState.Off)
+          } else {
+            Column({ space: 6 }) {
+              SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+                .fontSize(28)
+                .fontColor([$r('app.color.success_color')])
+              Text(this.healthReport.issues.length === 0
+                ? `全部 ${this.healthReport.scannedCount} 个任务状态健康`
+                : '当前分类下无异常任务')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.text_primary'))
+              Text('未检测到报错、文件缺失或 Tracker 全面失联的任务')
+                .fontSize(11)
+                .fontColor($r('app.color.text_hint'))
+            }
+            .width('100%')
+            .padding({ top: 28, bottom: 28 })
+            .alignItems(HorizontalAlign.Center)
+          }
+        } else {
+          if (this.domainReplaceTarget.length > 0) {
+            Column({ space: 8 }) {
+              Row() {
+                Text(`批量替换域名 / Passkey（涉及 ${this.domainReplaceHashes.length} 项）`)
+                  .fontSize(12).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
+                Blank()
+                Text('取消').fontSize(11).fontColor($r('app.color.text_secondary'))
+                  .onClick(() => { this.domainReplaceTarget = ''; })
+              }.width('100%')
+
+              TpFormField({
+                placeholder: '查找内容（默认当前域名，也可改为旧 Passkey）',
+                value: this.domainReplaceFindInput,
+                inputHeight: 38,
+                onValueChange: (v: string) => { this.domainReplaceFindInput = v; }
+              })
+
+              TpFormField({
+                placeholder: '替换为（新域名或新 Passkey）',
+                value: this.domainReplaceNewInput,
+                inputHeight: 38,
+                onValueChange: (v: string) => { this.domainReplaceNewInput = v; }
+              })
+
+              Button(this.isRunningHealthAction ? '替换中…' : '确认批量替换')
+                .width('100%')
+                .height(38)
+                .fontSize(12)
+                .fontColor(Color.White)
+                .backgroundColor($r('app.color.accent_color'))
+                .borderRadius(999)
+                .enabled(!this.isRunningHealthAction)
+                .onClick(() => {
+                  this.confirmDomainReplace();
+                })
+            }
+            .width('100%')
+            .padding(12)
+            .backgroundColor($r('app.color.dashboard_surface_info'))
+            .border({ width: 1, color: $r('app.color.dashboard_border') })
+            .borderRadius(14)
+          }
+
+          if (this.healthReport.domains.length === 0) {
+            Text('当前任务中暂无外部 HTTP/UDP Tracker 域名')
+              .fontSize(13).fontColor($r('app.color.text_secondary')).padding({ top: 28, bottom: 28 })
+          } else {
+            Scroll() {
+              Column({ space: 8 }) {
+                ForEach(this.healthReport.domains, (dom: TrackerDomainSummary) => {
+                  Column({ space: 6 }) {
+                    Row({ space: 8 }) {
+                      Text(dom.domain)
+                        .fontSize(13)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor($r('app.color.text_primary'))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1)
+
+                      Text(`${dom.torrentCount} 任务`)
+                        .fontSize(10)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor($r('app.color.text_secondary'))
+                        .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                        .backgroundColor($r('app.color.card_background'))
+                        .borderRadius(6)
+                    }.width('100%')
+
+                    Row({ space: 6 }) {
+                      Text(`正常 ${dom.workingCount}`)
+                        .fontSize(10)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor($r('app.color.success_color'))
+                        .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                        .backgroundColor($r('app.color.dashboard_surface_success'))
+                        .borderRadius(999)
+
+                      if (dom.errorCount > 0) {
+                        Text(`异常 ${dom.errorCount}`)
+                          .fontSize(10)
+                          .fontWeight(FontWeight.Bold)
+                          .fontColor($r('app.color.error_color'))
+                          .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                          .backgroundColor($r('app.color.dashboard_surface_danger'))
+                          .borderRadius(999)
+                      }
+
+                      Blank()
+
+                      Text('替换')
+                        .fontSize(11)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor($r('app.color.accent_color'))
+                        .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                        .backgroundColor($r('app.color.dashboard_surface_info'))
+                        .borderRadius(999)
+                        .onClick(() => {
+                          this.openDomainReplace(dom);
+                        })
+
+                      Text('移除')
+                        .fontSize(11)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor($r('app.color.error_color'))
+                        .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                        .backgroundColor($r('app.color.dashboard_surface_danger'))
+                        .borderRadius(999)
+                        .onClick(() => {
+                          this.handleRemoveDomainTrackers(dom);
+                        })
+                    }.width('100%')
+                  }
+                  .width('100%')
+                  .padding(11)
+                  .backgroundColor($r('app.color.modal_input_bg'))
+                  .border({ width: 1, color: $r('app.color.dashboard_border_soft') })
+                  .borderRadius(12)
+                }, (dom: TrackerDomainSummary) => `${dom.domain}_${dom.torrentCount}_${dom.errorCount}`)
+              }.width('100%')
+            }
+            .constraintSize({ maxHeight: 310 }).scrollBar(BarState.Off)
           }
         }
       }

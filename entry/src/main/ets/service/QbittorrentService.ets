@@ -12,6 +12,13 @@ import { RssRule } from '../model/RssRule';
 import { SearchPlugin, SearchResultsPage } from '../model/SearchResult';
 import { ServerPreferences } from '../model/ServerPreferences';
 import { ServerLogEntry, PeerLogEntry } from '../model/ServerLogEntry';
+import {
+  BatchTrackerResult,
+  HealthScanReport,
+  TorrentTrackerEntry,
+  TrackerHealthHelper,
+  TrackerHealthItem
+} from '../model/TrackerHealth';
 import { ApiResult } from '../model/ApiResult';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppConstants } from '../common/constants/AppConstants';
@@ -571,6 +578,178 @@ export class QbittorrentService {
     }
     const result: ApiResult<string> = await this.executeWithAuthRetry<string>(() => this.getApi().removeTrackers(hash, urls));
     return result.success;
+  }
+
+  async batchAddTrackers(hashes: string[], urls: string[]): Promise<BatchTrackerResult> {
+    const summary: BatchTrackerResult = new BatchTrackerResult();
+    summary.total = hashes.length;
+    if (!this.connectionManager.isConnected || hashes.length === 0 || urls.length === 0) {
+      summary.failed = hashes.length;
+      return summary;
+    }
+    const chunkSize: number = 4;
+    for (let i: number = 0; i < hashes.length; i += chunkSize) {
+      const chunk: string[] = hashes.slice(i, i + chunkSize);
+      const tasks: Promise<boolean>[] = [];
+      for (let j: number = 0; j < chunk.length; j++) {
+        tasks.push(this.addTrackers(chunk[j], urls));
+      }
+      const results: boolean[] = await Promise.all(tasks);
+      for (let j: number = 0; j < results.length; j++) {
+        if (results[j]) {
+          summary.succeeded += 1;
+        } else {
+          summary.failed += 1;
+        }
+      }
+    }
+    return summary;
+  }
+
+  async batchReplaceTracker(hashes: string[], findText: string, replaceText: string): Promise<BatchTrackerResult> {
+    const summary: BatchTrackerResult = new BatchTrackerResult();
+    summary.total = hashes.length;
+    const keyword: string = findText.trim();
+    if (!this.connectionManager.isConnected || hashes.length === 0 || keyword.length === 0) {
+      summary.failed = hashes.length;
+      return summary;
+    }
+    const chunkSize: number = 4;
+    for (let i: number = 0; i < hashes.length; i += chunkSize) {
+      const chunk: string[] = hashes.slice(i, i + chunkSize);
+      const tasks: Promise<number>[] = [];
+      for (let j: number = 0; j < chunk.length; j++) {
+        tasks.push(this.replaceTrackerForTorrent(chunk[j], keyword, replaceText.trim()));
+      }
+      const results: number[] = await Promise.all(tasks);
+      for (let j: number = 0; j < results.length; j++) {
+        if (results[j] === 1) {
+          summary.succeeded += 1;
+        } else if (results[j] === 0) {
+          summary.skipped += 1;
+        } else {
+          summary.failed += 1;
+        }
+      }
+    }
+    return summary;
+  }
+
+  private async replaceTrackerForTorrent(hash: string, keyword: string, replacement: string): Promise<number> {
+    const trackers: TorrentTracker[] = await this.fetchTorrentTrackers(hash);
+    let matchedCount: number = 0;
+    let editedCount: number = 0;
+    for (let i: number = 0; i < trackers.length; i++) {
+      const tr: TorrentTracker = trackers[i];
+      if (!TrackerHealthHelper.isRealTrackerUrl(tr.url)) {
+        continue;
+      }
+      if (tr.url.includes(keyword)) {
+        matchedCount += 1;
+        const newUrl: string = tr.url.split(keyword).join(replacement);
+        if (newUrl.length > 0 && newUrl !== tr.url) {
+          const ok: boolean = await this.editTracker(hash, tr.url, newUrl);
+          if (ok) {
+            editedCount += 1;
+          }
+        }
+      }
+    }
+    if (matchedCount === 0) {
+      return 0;
+    }
+    return editedCount > 0 ? 1 : -1;
+  }
+
+  async batchRemoveTrackers(hashes: string[], matchText: string): Promise<BatchTrackerResult> {
+    const summary: BatchTrackerResult = new BatchTrackerResult();
+    summary.total = hashes.length;
+    const keyword: string = matchText.trim();
+    if (!this.connectionManager.isConnected || hashes.length === 0 || keyword.length === 0) {
+      summary.failed = hashes.length;
+      return summary;
+    }
+    const chunkSize: number = 4;
+    for (let i: number = 0; i < hashes.length; i += chunkSize) {
+      const chunk: string[] = hashes.slice(i, i + chunkSize);
+      const tasks: Promise<number>[] = [];
+      for (let j: number = 0; j < chunk.length; j++) {
+        tasks.push(this.removeMatchingTrackersForTorrent(chunk[j], keyword));
+      }
+      const results: number[] = await Promise.all(tasks);
+      for (let j: number = 0; j < results.length; j++) {
+        if (results[j] === 1) {
+          summary.succeeded += 1;
+        } else if (results[j] === 0) {
+          summary.skipped += 1;
+        } else {
+          summary.failed += 1;
+        }
+      }
+    }
+    return summary;
+  }
+
+  private async removeMatchingTrackersForTorrent(hash: string, keyword: string): Promise<number> {
+    const trackers: TorrentTracker[] = await this.fetchTorrentTrackers(hash);
+    const toRemove: string[] = [];
+    for (let i: number = 0; i < trackers.length; i++) {
+      const tr: TorrentTracker = trackers[i];
+      if (!TrackerHealthHelper.isRealTrackerUrl(tr.url)) {
+        continue;
+      }
+      if (tr.url.includes(keyword)) {
+        toRemove.push(tr.url);
+      }
+    }
+    if (toRemove.length === 0) {
+      return 0;
+    }
+    const ok: boolean = await this.removeTrackers(hash, toRemove);
+    return ok ? 1 : -1;
+  }
+
+  async scanTorrentHealth(
+    torrents: TorrentInfo[],
+    onProgress?: (done: number, total: number) => void
+  ): Promise<HealthScanReport> {
+    const report: HealthScanReport = new HealthScanReport();
+    report.scannedCount = torrents.length;
+    if (!this.connectionManager.isConnected || torrents.length === 0) {
+      return report;
+    }
+
+    const entries: TorrentTrackerEntry[] = [];
+    const issues: TrackerHealthItem[] = [];
+    let completed: number = 0;
+    const chunkSize: number = 5;
+
+    for (let i: number = 0; i < torrents.length; i += chunkSize) {
+      const chunk: TorrentInfo[] = torrents.slice(i, i + chunkSize);
+      const tasks: Promise<TorrentTracker[]>[] = [];
+      for (let j: number = 0; j < chunk.length; j++) {
+        tasks.push(this.fetchTorrentTrackers(chunk[j].hash));
+      }
+      const trackerLists: TorrentTracker[][] = await Promise.all(tasks);
+      for (let j: number = 0; j < chunk.length; j++) {
+        const torrent: TorrentInfo = chunk[j];
+        const trackers: TorrentTracker[] = trackerLists[j];
+        entries.push({ hash: torrent.hash, trackers: trackers });
+        const issue: TrackerHealthItem | null = TrackerHealthHelper.classifyTorrentHealth(torrent, trackers);
+        if (issue !== null) {
+          issues.push(issue);
+        }
+        completed += 1;
+      }
+      if (onProgress) {
+        onProgress(completed, torrents.length);
+      }
+    }
+
+    report.issues = issues;
+    report.healthyCount = Math.max(0, torrents.length - issues.length);
+    report.domains = TrackerHealthHelper.aggregateTrackerDomains(entries);
+    return report;
   }
 
   async toggleSequentialDownload(hashes: string[]): Promise<boolean> {

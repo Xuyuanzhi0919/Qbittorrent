@@ -20,6 +20,12 @@ import { TpLayoutMath, TpRadius } from '../main/ets/ui/tokens/TpTokens';
 import { TpChartMath, PieceSummary } from '../main/ets/ui/utils/TpChartMath';
 import { TpBreakpoint } from '../main/ets/ui/utils/TpBreakpoint';
 import { ServerLogEntry, PeerLogEntry, ServerLogType } from '../main/ets/model/ServerLogEntry';
+import { TorrentTracker } from '../main/ets/model/TorrentTracker';
+import {
+  TrackerDomainSummary,
+  TrackerHealthHelper,
+  TrackerHealthItem
+} from '../main/ets/model/TrackerHealth';
 
 export default function localUnitTest() {
   describe('FormatUtilsTests', () => {
@@ -464,6 +470,96 @@ export default function localUnitTest() {
       expect(TpBreakpoint.resolveGridColumns('sm', 1, 2, 4)).assertEqual(1);
       expect(TpBreakpoint.resolveGridColumns('md', 1, 2, 4)).assertEqual(2);
       expect(TpBreakpoint.resolveGridColumns('lg', 1, 2, 4)).assertEqual(4);
+    });
+
+    it('parses tracker URLs, classifies torrent health issues, and aggregates domains', 0, () => {
+      // URL filtering & domain extraction
+      expect(TrackerHealthHelper.isRealTrackerUrl('**[DHT]**')).assertFalse();
+      expect(TrackerHealthHelper.isRealTrackerUrl('**[PeX]**')).assertFalse();
+      expect(TrackerHealthHelper.isRealTrackerUrl('https://Tracker.Example.com:8443/announce?passkey=abc')).assertTrue();
+      expect(TrackerHealthHelper.extractTrackerDomain('https://Tracker.Example.com:8443/announce?passkey=abc'))
+        .assertEqual('tracker.example.com:8443');
+      expect(TrackerHealthHelper.extractTrackerDomain('udp://open.stealth.si:80/announce'))
+        .assertEqual('open.stealth.si:80');
+
+      const parsedUrls: string[] = TrackerHealthHelper.parseTrackerUrls(
+        'https://a.com/announce\n\n**[DHT]**\nudp://b.org:1337/announce\nhttps://a.com/announce\ninvalid-line'
+      );
+      expect(parsedUrls.length).assertEqual(2);
+      expect(parsedUrls[0]).assertEqual('https://a.com/announce');
+      expect(parsedUrls[1]).assertEqual('udp://b.org:1337/announce');
+
+      // Health classification: trackerError
+      const t1: TorrentInfo = TorrentInfo.fromJson({
+        'hash': 'h1',
+        'name': 'PT.Movie.mkv',
+        'state': 'stalledUP',
+        'progress': 1,
+        'num_seeds': 3
+      });
+      const trFail: TorrentTracker = TorrentTracker.fromJson({
+        'url': 'https://pt.site.org/announce.php?passkey=old',
+        'status': 4,
+        'msg': 'Invalid passkey'
+      });
+      const trDht: TorrentTracker = TorrentTracker.fromJson({
+        'url': '**[DHT]**',
+        'status': 0
+      });
+      const issue1: TrackerHealthItem | null = TrackerHealthHelper.classifyTorrentHealth(t1, [trDht, trFail]);
+      expect(issue1 !== null).assertTrue();
+      expect(issue1!.issueType).assertEqual('trackerError');
+      expect(issue1!.detailMessage).assertEqual('Invalid passkey');
+
+      // Health classification: missingFiles takes highest priority
+      const tMissing: TorrentInfo = TorrentInfo.fromJson({
+        'hash': 'h2',
+        'name': 'Missing.iso',
+        'state': 'missingFiles',
+        'progress': 1
+      });
+      const issue2: TrackerHealthItem | null = TrackerHealthHelper.classifyTorrentHealth(tMissing, [trFail]);
+      expect(issue2 !== null).assertTrue();
+      expect(issue2!.issueType).assertEqual('missingFiles');
+
+      // Health classification: stalledNoSeeds
+      const tStalled: TorrentInfo = TorrentInfo.fromJson({
+        'hash': 'h3',
+        'name': 'Rare.iso',
+        'state': 'stalledDL',
+        'progress': 0.2,
+        'num_seeds': 0
+      });
+      const trOk: TorrentTracker = TorrentTracker.fromJson({
+        'url': 'udp://tracker.opentrackr.org:1337/announce',
+        'status': 2
+      });
+      const issue3: TrackerHealthItem | null = TrackerHealthHelper.classifyTorrentHealth(tStalled, [trOk]);
+      expect(issue3 !== null).assertTrue();
+      expect(issue3!.issueType).assertEqual('stalledNoSeeds');
+
+      // Healthy torrent returns null
+      const tHealthy: TorrentInfo = TorrentInfo.fromJson({
+        'hash': 'h4',
+        'name': 'Ubuntu.iso',
+        'state': 'uploading',
+        'progress': 1,
+        'num_seeds': 12
+      });
+      expect(TrackerHealthHelper.classifyTorrentHealth(tHealthy, [trOk]) === null).assertTrue();
+
+      // Domain aggregation sorted by errorCount desc
+      const domains: TrackerDomainSummary[] = TrackerHealthHelper.aggregateTrackerDomains([
+        { hash: 'h1', trackers: [trDht, trFail] },
+        { hash: 'h3', trackers: [trOk] },
+        { hash: 'h4', trackers: [trOk] }
+      ]);
+      expect(domains.length).assertEqual(2);
+      expect(domains[0].domain).assertEqual('pt.site.org');
+      expect(domains[0].errorCount).assertEqual(1);
+      expect(domains[1].domain).assertEqual('tracker.opentrackr.org:1337');
+      expect(domains[1].torrentCount).assertEqual(2);
+      expect(domains[1].workingCount).assertEqual(2);
     });
   });
 }
