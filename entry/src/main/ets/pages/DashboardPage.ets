@@ -1356,15 +1356,21 @@ export struct DashboardPage {
         this.emptyTaskCard()
       }
 
-      if (!this.isLoading) {
-        ForEach(this.activeTorrents, (torrent: TorrentInfo, index?: number) => {
-          Column({ space: 8 }) {
-            this.taskRow(index as number)
-            if (this.expandedTaskHash === torrent.hash) {
-              this.taskExpandedPanel(index as number)
+      if (!this.isLoading && this.activeTorrents.length > 0) {
+        GridRow({ columns: { sm: 1, md: 2, lg: 2 }, gutter: { x: 10, y: 8 } }) {
+          ForEach(this.activeTorrents, (torrent: TorrentInfo, index?: number) => {
+            GridCol({ span: 1 }) {
+              Column({ space: 8 }) {
+                this.taskRow(index as number)
+                if (this.expandedTaskHash === torrent.hash) {
+                  this.taskExpandedPanel(index as number)
+                }
+              }
+              .width('100%')
             }
-          }
-        }, (torrent: TorrentInfo) => this.getTaskRenderKey(torrent))
+          }, (torrent: TorrentInfo) => this.getTaskRenderKey(torrent))
+        }
+        .width('100%')
       }
     }
     .width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 })

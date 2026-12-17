@@ -15,6 +15,7 @@ import {
   FloatingBottomSheet,
   CenterAlertDialog,
   TpAuroraBackdrop,
+  TpBreakpoint,
   TpTopBar,
   TpSegmentedControl,
   TpFloatingBackTop,
@@ -29,6 +30,7 @@ import {
 export struct SearchPage {
   private service: QbittorrentService = AppService.getService();
   @StorageProp('topAvoidHeight') topAvoidHeight: number = 48;
+  @StorageProp('windowBreakpoint') windowBreakpoint: string = TpBreakpoint.SM;
   @State keyword: string = '';
   @State plugins: SearchPlugin[] = [];
   @State results: SearchResultItem[] = [];
@@ -884,6 +886,7 @@ export struct SearchPage {
               }
             }
           }
+          .lanes(this.results.length > 0 && TpBreakpoint.isWide(this.windowBreakpoint) ? 2 : 1, 12)
           .width('100%')
           .layoutWeight(1)
           .cachedCount(6)
@@ -900,6 +903,7 @@ export struct SearchPage {
         }
         .width('100%')
         .height('100%')
+        .constraintSize({ maxWidth: 1240 })
         .padding({ left: 16, right: 16, top: this.topAvoidHeight + 10 })
         .blur(this.hasAnyModalOpen() ? 16 : 0)
         .animation({ duration: 220, curve: Curve.EaseOut })

@@ -10,13 +10,14 @@ import { DownloadTemplate } from '../model/DownloadTemplate';
 import { PreferencesStore } from '../store/PreferencesStore';
 import { AppConstants } from '../common/constants/AppConstants';
 import { AppService } from './Index';
-import { FloatingBottomSheet, TpAuroraBackdrop, TpSheetHeader, TpFormField, TpHaptics } from '../ui';
+import { FloatingBottomSheet, TpAuroraBackdrop, TpBreakpoint, TpSheetHeader, TpFormField, TpHaptics } from '../ui';
 
 @Component
 export struct AddTorrentPage {
   private service: QbittorrentService = AppService.getService();
   @StorageLink('isConnected') isConnected: boolean = false;
   @StorageProp('topAvoidHeight') topAvoidHeight: number = 48;
+  @StorageProp('windowBreakpoint') windowBreakpoint: string = TpBreakpoint.SM;
   @State torrentUrl: string = '';
   @State savePath: string = '';
   @State category: string = '';
@@ -493,12 +494,29 @@ export struct AddTorrentPage {
               if (this.resultMessage.length > 0) {
                 this.resultBanner()
               }
-              this.templatesQuickStrip()
-              this.sourceCard()
-              this.optionsCard()
+              if (TpBreakpoint.isWide(this.windowBreakpoint)) {
+                Row({ space: 16 }) {
+                  Column({ space: 14 }) {
+                    this.templatesQuickStrip()
+                    this.sourceCard()
+                  }
+                  .layoutWeight(1)
+
+                  Column({ space: 14 }) {
+                    this.optionsCard()
+                  }
+                  .layoutWeight(1)
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Top)
+              } else {
+                this.templatesQuickStrip()
+                this.sourceCard()
+                this.optionsCard()
+              }
             }
             .width('100%')
-            .constraintSize({ maxWidth: 720 })
+            .constraintSize({ maxWidth: 1080 })
             .alignItems(HorizontalAlign.Start)
             .padding({ left: 16, right: 16, top: this.topAvoidHeight + 10, bottom: 112 })
             .opacity(this.contentOpacity)
@@ -1094,6 +1112,7 @@ export struct AddTorrentPage {
       .onClick(() => { this.handleAdd(); })
     }
     .width('calc(100% - 32vp)')
+    .constraintSize({ maxWidth: 520 })
     .padding({ left: 6, right: 6, top: 6, bottom: 6 })
     .margin({ bottom: 22 })
     .borderRadius(28)

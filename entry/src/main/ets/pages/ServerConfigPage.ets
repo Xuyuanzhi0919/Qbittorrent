@@ -7,7 +7,7 @@ import { ServerConfig } from '../model/ServerConfig';
 import { AppService } from './Index';
 import { Logger } from '../common/utils/Logger';
 import { PreferencesStore } from '../store/PreferencesStore';
-import { TpHaptics } from '../ui';
+import { TpBreakpoint, TpHaptics } from '../ui';
 
 type AuthMode = 'credentials' | 'apikey';
 
@@ -17,6 +17,7 @@ export struct ServerConfigPage {
   private connectionManager: ConnectionManager = AppService.getConnectionManager();
   private store: PreferencesStore = PreferencesStore.getInstance();
   @StorageLink('isConnected') isConnected: boolean = false;
+  @StorageProp('windowBreakpoint') windowBreakpoint: string = TpBreakpoint.SM;
 
   @State serverName: string = '';
   @State serverUrl: string = '';
@@ -599,7 +600,7 @@ export struct ServerConfigPage {
       .padding({ left: 20, right: 16 })
     }
     .width('100%')
-    .height(146)
+    .height(TpBreakpoint.isWide(this.windowBreakpoint) ? 210 : 146)
     .borderRadius(22)
     .clip(true)
     .border({ width: 1, color: $r('app.color.dashboard_border') })
@@ -1254,6 +1255,38 @@ export struct ServerConfigPage {
   }
 
   @Builder
+  private wideFeatureItem(icon: Resource, title: string, desc: string) {
+    Row({ space: 10 }) {
+      Row() {
+        SymbolGlyph(icon)
+          .fontSize(15)
+          .fontColor([$r('app.color.accent_color')])
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(10)
+      .backgroundColor($r('app.color.dashboard_surface_info'))
+      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
+
+      Column({ space: 2 }) {
+        Text(title)
+          .fontSize(13)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary'))
+        Text(desc)
+          .fontSize(11)
+          .fontColor($r('app.color.text_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+    }
+    .width('100%')
+  }
+
+  @Builder
   private pageContent() {
     Stack({ alignContent: Alignment.TopStart }) {
       this.ambientBackground()
@@ -1282,24 +1315,66 @@ export struct ServerConfigPage {
               .width('100%')
             }
 
-            this.heroHeader()
+            if (TpBreakpoint.isWide(this.windowBreakpoint)) {
+              Row({ space: 28 }) {
+                Column({ space: 16 }) {
+                  this.heroHeader()
 
-            this.formCard()
+                  Column({ space: 12 }) {
+                    this.wideFeatureItem($r('sys.symbol.dot_radiowaves_left_and_right'), '多节点实时巡检', '一键查看所有 qBittorrent 节点在线状态与速率')
+                    Divider().color($r('app.color.dashboard_border_soft'))
+                    this.wideFeatureItem($r('sys.symbol.magnifyingglass'), 'RSS 自动追更 & 全网搜种', '关键词规则匹配与服务端插件一键推送下载')
+                    Divider().color($r('app.color.dashboard_border_soft'))
+                    this.wideFeatureItem($r('sys.symbol.rectangle_split_2x1'), '折叠屏 / 平板原生双栏', '大屏自适应分栏联动，效率翻倍')
+                  }
+                  .width('100%')
+                  .padding(16)
+                  .backgroundColor($r('app.color.card_background'))
+                  .border({ width: 1, color: $r('app.color.dashboard_border') })
+                  .borderRadius(20)
+                  .shadow({ radius: 14, color: $r('app.color.dashboard_shadow'), offsetY: 4 })
+                  .opacity(this.heroOpacity)
+                }
+                .layoutWeight(46)
+                .alignItems(HorizontalAlign.Start)
 
-            Column({ space: 12 }) {
-              this.primaryActionButton()
+                Column({ space: 16 }) {
+                  this.formCard()
+                  Column({ space: 12 }) {
+                    this.primaryActionButton()
+                    Text('支持扫码 / 安全粘贴导入 · 兼容 qBittorrent 4.x / 5.x')
+                      .fontSize(11)
+                      .fontColor($r('app.color.text_hint'))
+                      .textAlign(TextAlign.Center)
+                      .width('100%')
+                      .opacity(this.ctaOpacity)
+                  }
+                  .width('100%')
+                }
+                .layoutWeight(54)
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+            } else {
+              this.heroHeader()
 
-              Text('支持扫码 / 安全粘贴导入 · 兼容 qBittorrent 4.x / 5.x')
-                .fontSize(11)
-                .fontColor($r('app.color.text_hint'))
-                .textAlign(TextAlign.Center)
-                .width('100%')
-                .opacity(this.ctaOpacity)
+              this.formCard()
+
+              Column({ space: 12 }) {
+                this.primaryActionButton()
+
+                Text('支持扫码 / 安全粘贴导入 · 兼容 qBittorrent 4.x / 5.x')
+                  .fontSize(11)
+                  .fontColor($r('app.color.text_hint'))
+                  .textAlign(TextAlign.Center)
+                  .width('100%')
+                  .opacity(this.ctaOpacity)
+              }
+              .width('100%')
             }
-            .width('100%')
           }
           .width('100%')
-          .constraintSize({ maxWidth: 560 })
+          .constraintSize({ maxWidth: TpBreakpoint.isWide(this.windowBreakpoint) ? 980 : 560 })
           .padding({
             top: this.isEmbeddedRoot ? 56 : 44,
             bottom: 40,
@@ -1308,9 +1383,11 @@ export struct ServerConfigPage {
           })
         }
         .width('100%')
+        .constraintSize({ minHeight: TpBreakpoint.isWide(this.windowBreakpoint) ? '100%' : 0 })
+        .justifyContent(TpBreakpoint.isWide(this.windowBreakpoint) ? FlexAlign.Center : FlexAlign.Start)
         .alignItems(HorizontalAlign.Center)
       }
-      .align(Alignment.Top)
+      .align(TpBreakpoint.isWide(this.windowBreakpoint) ? Alignment.Center : Alignment.Top)
       .width('100%')
       .height('100%')
       .scrollBar(BarState.Off)

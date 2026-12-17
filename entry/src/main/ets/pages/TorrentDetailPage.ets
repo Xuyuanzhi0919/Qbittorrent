@@ -836,6 +836,7 @@ export struct TorrentDetailPage {
       }
       .width('100%')
       .height('100%')
+      .constraintSize({ maxWidth: this.isEmbeddedPane ? undefined : 960 })
       .padding({ left: 16, right: 16, top: this.topAvoidHeight + 10, bottom: 0 })
       .opacity(this.contentOpacity)
       .translate({ y: this.contentOffsetY })
@@ -2083,6 +2084,7 @@ export struct TorrentDetailPage {
       })
     }
     .width('calc(100% - 32vp)')
+    .constraintSize({ maxWidth: 520 })
     .padding({ left: 6, right: 6, top: 6, bottom: 6 })
     .margin({ bottom: 22 })
     .borderRadius(28)
