@@ -6,14 +6,29 @@ export class MediaTitleParser {
     /(?:\.(?:iso|dmg|exe|msi|apk|deb|rpm|img|bin|pkg|zip|tar\.gz|tgz|7z|rar)$|\b(?:ubuntu|debian|fedora|archlinux|centos|kali|windows[\s._-]?(?:10|11)|macos|linux[\s._-]?mint|proxmox|esxi|vmware|office[\s._-]?20\d\d|adobe|photoshop|matlab|autocad|live[\s._-]?cd|desktop[\s._-]?amd64|server[\s._-]?amd64)\b)/i;
 
   private static readonly HEX_HASH_PATTERN: RegExp = /^[0-9a-f]{32,64}$/i;
+  private static readonly PARSE_CACHE: Map<string, ParsedMediaMeta> = new Map<string, ParsedMediaMeta>();
+  private static readonly MAX_PARSE_CACHE: number = 512;
 
   static parse(rawName: string): ParsedMediaMeta {
-    const meta: ParsedMediaMeta = new ParsedMediaMeta();
     const raw: string = rawName.trim();
-    meta.rawName = raw;
     if (raw.length === 0) {
-      return meta;
+      return new ParsedMediaMeta();
     }
+    const cached: ParsedMediaMeta | undefined = MediaTitleParser.PARSE_CACHE.get(raw);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const meta: ParsedMediaMeta = MediaTitleParser.parseUncached(raw);
+    if (MediaTitleParser.PARSE_CACHE.size >= MediaTitleParser.MAX_PARSE_CACHE) {
+      MediaTitleParser.PARSE_CACHE.clear();
+    }
+    MediaTitleParser.PARSE_CACHE.set(raw, meta);
+    return meta;
+  }
+
+  private static parseUncached(raw: string): ParsedMediaMeta {
+    const meta: ParsedMediaMeta = new ParsedMediaMeta();
+    meta.rawName = raw;
 
     if (MediaTitleParser.HEX_HASH_PATTERN.test(raw) || MediaTitleParser.NON_MEDIA_PATTERN.test(raw)) {
       meta.cleanTitle = raw;

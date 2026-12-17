@@ -23,7 +23,8 @@ import {
   TpPieceHeatmap,
   TpSegmentedControl,
   TpChartMath,
-  TpHaptics
+  TpHaptics,
+  TpToast
 } from '../ui';
 
 @Component
@@ -292,14 +293,7 @@ export struct TorrentDetailPage {
   }
 
   private showActionMessage(message: string): void {
-    this.actionMessage = message;
-    if (this.actionMessageTimer !== -1) {
-      clearTimeout(this.actionMessageTimer);
-    }
-    this.actionMessageTimer = setTimeout(() => {
-      this.actionMessage = '';
-      this.actionMessageTimer = -1;
-    }, 2200);
+    TpToast.show(message);
   }
 
   private notifyTorrentListRefresh(): void {
@@ -826,9 +820,6 @@ export struct TorrentDetailPage {
       }
 
       Column({ space: 12 }) {
-        if (this.actionMessage.length > 0) {
-          this.actionBanner()
-        }
         this.headerSection()
         this.heroSection()
         this.segmentSection()

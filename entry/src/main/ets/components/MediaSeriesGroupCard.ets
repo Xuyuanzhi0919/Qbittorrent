@@ -115,9 +115,9 @@ export struct MediaSeriesGroupCard {
           .width('100%')
           .height('100%')
           .objectFit(ImageFit.Cover)
-          .scale({ x: 1.16, y: 1.16 })
-          .blur(34)
-          .saturate(1.3)
+          .scale({ x: 1.14, y: 1.14 })
+          .blur(24)
+          .saturate(1.28)
 
         Row()
           .width('100%')

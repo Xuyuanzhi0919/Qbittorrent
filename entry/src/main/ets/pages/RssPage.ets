@@ -19,7 +19,7 @@ import {
   TpTopBar,
   TpSegmentedControl,
   TpFloatingBackTop,
-  TpToastBanner,
+  TpToast,
   TpEmptyCard,
   TpDialogActions,
   TpFormField,
@@ -150,15 +150,7 @@ export struct RssPage {
   }
 
   private showToast(msg: string): void {
-    if (this.toastTimer !== -1) {
-      clearTimeout(this.toastTimer);
-      this.toastTimer = -1;
-    }
-    this.actionMessage = msg;
-    this.toastTimer = setTimeout(() => {
-      this.actionMessage = '';
-      this.toastTimer = -1;
-    }, 2600);
+    TpToast.show(msg);
   }
 
   private hasAnyModalOpen(): boolean {
@@ -1018,11 +1010,6 @@ export struct RssPage {
           )
         }
 
-        // Lightweight floating glass toast
-        if (!this.hasAnyModalOpen()) {
-          TpToastBanner({ message: this.actionMessage, bottomOffset: 26 })
-        }
-
         // Modals
         if (this.showAddFeedSheet) {
           this.addFeedSheet()
@@ -1277,6 +1264,7 @@ export struct RssPage {
             }
           }
           .lanes(this.windowBreakpoint === TpBreakpoint.LG && this.getFilteredArticles().length > 0 ? 2 : 1, 12)
+          .cachedCount(6)
           .width('100%')
           .layoutWeight(1)
           .scrollBar(BarState.Off)
@@ -1500,6 +1488,7 @@ export struct RssPage {
         }
       }
     }
+    .cachedCount(6)
     .width('100%')
     .layoutWeight(1)
     .scrollBar(BarState.Off)
@@ -1800,6 +1789,7 @@ export struct RssPage {
       }
     }
     .lanes(this.rules.length > 0 && TpBreakpoint.isWide(this.windowBreakpoint) ? 2 : 1, 12)
+    .cachedCount(6)
     .width('100%')
     .layoutWeight(1)
     .scrollBar(BarState.Off)

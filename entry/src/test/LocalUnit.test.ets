@@ -30,6 +30,7 @@ import { MediaDisplayUnit, ParsedMediaMeta, TmdbConfig } from '../main/ets/model
 import { MediaGroupAggregator, MediaTitleParser } from '../main/ets/common/utils/MediaTitleParser';
 import { PruneCandidate, PrunePolicy, PtAssetAnalyzer, PtSiteAsset } from '../main/ets/model/PtAssetModel';
 import { LiveDownloadService, LiveDownloadSnapshot } from '../main/ets/service/LiveDownloadService';
+import { TpToast } from '../main/ets/ui/utils/TpToast';
 
 export default function localUnitTest() {
   describe('FormatUtilsTests', () => {
@@ -771,6 +772,13 @@ export default function localUnitTest() {
       expect(snap!.activeCount).assertEqual(1);
       expect(snap!.progressPercent).assertEqual(64);
       expect(snap!.title).assertEqual('Dune Part Two');
+    });
+
+    it('infers TpToast semantic severity accurately across messages', 0, () => {
+      expect(TpToast.inferType('保存服务端参数失败')).assertEqual('error');
+      expect(TpToast.inferType('请先连接 qBittorrent 服务器')).assertEqual('warning');
+      expect(TpToast.inferType('已开启备用限速（龟速模式）')).assertEqual('success');
+      expect(TpToast.inferType('节点响应 42 ms')).assertEqual('info');
     });
   });
 }
