@@ -487,20 +487,25 @@ export struct AddTorrentPage {
           .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
 
         Scroll(this.contentScroller) {
-          Column({ space: 14 }) {
-            this.compactHeaderRow()
-            if (this.resultMessage.length > 0) {
-              this.resultBanner()
+          Column() {
+            Column({ space: 14 }) {
+              this.compactHeaderRow()
+              if (this.resultMessage.length > 0) {
+                this.resultBanner()
+              }
+              this.templatesQuickStrip()
+              this.sourceCard()
+              this.optionsCard()
             }
-            this.templatesQuickStrip()
-            this.sourceCard()
-            this.optionsCard()
+            .width('100%')
+            .constraintSize({ maxWidth: 720 })
+            .alignItems(HorizontalAlign.Start)
+            .padding({ left: 16, right: 16, top: this.topAvoidHeight + 10, bottom: 112 })
+            .opacity(this.contentOpacity)
+            .translate({ y: this.contentOffsetY })
           }
           .width('100%')
-          .alignItems(HorizontalAlign.Start)
-          .padding({ left: 16, right: 16, top: this.topAvoidHeight + 10, bottom: 112 })
-          .opacity(this.contentOpacity)
-          .translate({ y: this.contentOffsetY })
+          .alignItems(HorizontalAlign.Center)
         }
         .width('100%')
         .height('100%')

@@ -1,7 +1,8 @@
 import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { window } from '@kit.ArkUI';
+import { display, window } from '@kit.ArkUI';
 import { PreferencesStore } from '../store/PreferencesStore';
+import { TpBreakpoint } from '../ui/utils/TpBreakpoint';
 import { resourceManager } from '@kit.LocalizationKit';
 import { notificationManager } from '@kit.NotificationKit';
 
@@ -63,6 +64,7 @@ export default class EntryAbility extends UIAbility {
     }
     this.enableImmersiveLayout();
     this.updateSystemBarColor();
+    this.registerBreakpointListener();
 
     windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {
@@ -77,7 +79,49 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageDestroy(): void {
+    if (this.mainWindow !== null) {
+      try {
+        this.mainWindow.off('windowSizeChange');
+      } catch (_err) {
+        // Ignore unregister failure
+      }
+    }
     hilog.info(DOMAIN, TAG, 'Ability onWindowStageDestroy');
+  }
+
+  private registerBreakpointListener(): void {
+    if (this.mainWindow === null) {
+      AppStorage.setOrCreate('windowWidthVp', 360);
+      AppStorage.setOrCreate('windowBreakpoint', TpBreakpoint.SM);
+      return;
+    }
+    try {
+      const props: window.WindowProperties = this.mainWindow.getWindowProperties();
+      this.updateWindowBreakpoint(props.windowRect.width);
+      this.mainWindow.on('windowSizeChange', (size: window.Size) => {
+        this.updateWindowBreakpoint(size.width);
+      });
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'registerBreakpointListener failed: %{public}s', JSON.stringify(err));
+      AppStorage.setOrCreate('windowWidthVp', 360);
+      AppStorage.setOrCreate('windowBreakpoint', TpBreakpoint.SM);
+    }
+  }
+
+  private updateWindowBreakpoint(widthPx: number): void {
+    let density: number = 3;
+    try {
+      const d: display.Display = display.getDefaultDisplaySync();
+      if (d.densityPixels > 0) {
+        density = d.densityPixels;
+      }
+    } catch (_err) {
+      density = 3;
+    }
+    const widthVp: number = widthPx > 0 ? Math.round(widthPx / density) : 360;
+    const bp: string = TpBreakpoint.resolve(widthVp);
+    AppStorage.setOrCreate('windowWidthVp', widthVp);
+    AppStorage.setOrCreate('windowBreakpoint', bp);
   }
 
   onForeground(): void {

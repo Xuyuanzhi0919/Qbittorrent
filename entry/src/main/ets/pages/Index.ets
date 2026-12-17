@@ -14,8 +14,7 @@ import { PreferencesStore } from '../store/PreferencesStore';
 import { AppLockService } from '../service/AppLockService';
 import { curves, window } from '@kit.ArkUI';
 import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
-import { vibrator } from '@kit.SensorServiceKit';
-import { BusinessError } from '@kit.BasicServicesKit';
+import { TpBreakpoint, TpHaptics } from '../ui';
 
 // 全局服务实例
 export class AppService {
@@ -67,6 +66,8 @@ struct Index {
   @StorageLink('widgetNavToken') @Watch('onWidgetNavReceived') widgetNavToken: number = 0;
   @StorageLink('foregroundResumeToken') @Watch('onForegroundResumed') foregroundResumeToken: number = 0;
   @StorageLink('appLockEnabled') appLockEnabled: boolean = false;
+  @StorageProp('windowBreakpoint') @Watch('onBreakpointChanged') windowBreakpoint: string = TpBreakpoint.SM;
+  @StorageProp('topAvoidHeight') topAvoidHeight: number = 48;
   @State isAppLocked: boolean = false;
   @State isAuthenticatingLock: boolean = false;
   @State isLoading: boolean = true;
@@ -89,6 +90,12 @@ struct Index {
     AppStorage.setOrCreate('lastBackgroundTime', 0);
     AppStorage.setOrCreate('foregroundResumeToken', 0);
     AppStorage.setOrCreate('appLockEnabled', false);
+    if (AppStorage.get('windowBreakpoint') === undefined) {
+      AppStorage.setOrCreate('windowBreakpoint', TpBreakpoint.SM);
+    }
+    if (AppStorage.get('windowWidthVp') === undefined) {
+      AppStorage.setOrCreate('windowWidthVp', 360);
+    }
     AppService.setNavPathStack(this.navPathStack);
     this.getBottomAvoidArea();
     this.initApp();
@@ -115,7 +122,19 @@ struct Index {
       this.bottomAvoidHeight = 28;
       AppStorage.setOrCreate('topAvoidHeight', 48);
     }
-    AppStorage.setOrCreate('rootTabBarReserveHeight', Math.max(18, this.bottomAvoidHeight) + 60);
+    this.syncRootTabReserveHeight();
+  }
+
+  private onBreakpointChanged(): void {
+    this.syncRootTabReserveHeight();
+  }
+
+  private syncRootTabReserveHeight(): void {
+    if (TpBreakpoint.isTabletRail(this.windowBreakpoint)) {
+      AppStorage.setOrCreate('rootTabBarReserveHeight', 16);
+    } else {
+      AppStorage.setOrCreate('rootTabBarReserveHeight', Math.max(18, this.bottomAvoidHeight) + 60);
+    }
   }
 
   private async initApp(): Promise<void> {
@@ -208,16 +227,94 @@ struct Index {
   }
 
   private triggerTabHaptic(): void {
-    try {
-      vibrator.startVibration(
-        { type: 'preset', effectId: 'haptic.effect.soft', count: 1 },
-        { usage: 'touch' }
-      ).catch((_err: BusinessError) => {
-        // Ignore on unsupported hardware
-      });
-    } catch (_err) {
-      // Ignore
+    TpHaptics.light();
+  }
+
+  @Builder
+  private sideRailItem(index: number, icon: Resource, label: string) {
+    Column({ space: 4 }) {
+      Image(icon)
+        .width(20)
+        .height(20)
+        .fillColor(this.currentTabIndex === index ? $r('app.color.accent_color') : $r('app.color.text_secondary'))
+      Text(label)
+        .fontSize(11)
+        .fontWeight(this.currentTabIndex === index ? FontWeight.Bold : FontWeight.Medium)
+        .fontColor(this.currentTabIndex === index ? $r('app.color.accent_color') : $r('app.color.text_secondary'))
     }
+    .width(58)
+    .height(54)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+    .borderRadius(16)
+    .backgroundColor(this.currentTabIndex === index ? $r('app.color.dashboard_surface_info') : Color.Transparent)
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+    .onClick(() => {
+      this.triggerTabHaptic();
+      if (index === 1 && this.currentTabIndex === 1) {
+        this.downloadTabScrollToTopToken++;
+      }
+      this.currentTabIndex = index;
+    })
+  }
+
+  @Builder
+  private tabletNavigationRail() {
+    Column({ space: 12 }) {
+      // Brand crest
+      Row() {
+        Text('TP')
+          .fontSize(15)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Color.White)
+      }
+      .width(42)
+      .height(42)
+      .borderRadius(14)
+      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
+      .linearGradient({ angle: 135, colors: [['#0A59F7', 0], ['#3B82F6', 1]] })
+      .shadow({ radius: 12, color: '#330A59F7', offsetY: 4 })
+      .margin({ bottom: 8 })
+
+      this.sideRailItem(0, $r('app.media.tp_home'), '首页')
+      this.sideRailItem(1, $r('app.media.tp_download'), '下载')
+      this.sideRailItem(2, $r('app.media.tp_user'), '我的')
+
+      Blank()
+
+      // Quick add torrent FAB inside rail
+      Row() {
+        SymbolGlyph($r('sys.symbol.plus'))
+          .fontSize(18)
+          .fontColor([Color.White])
+      }
+      .width(44)
+      .height(44)
+      .borderRadius(22)
+      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
+      .linearGradient({ angle: 135, colors: [['#0A59F7', 0], ['#2563EB', 1]] })
+      .shadow({ radius: 14, color: '#380A59F7', offsetY: 4 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
+      .accessibilityLevel('yes')
+      .accessibilityText('添加种子')
+      .onClick(() => {
+        this.triggerTabHaptic();
+        AppService.pushPage('AddTorrent');
+      })
+    }
+    .width(76)
+    .height('100%')
+    .padding({ top: this.topAvoidHeight + 12, bottom: Math.max(20, this.bottomAvoidHeight) })
+    .alignItems(HorizontalAlign.Center)
+    .backgroundColor($r('app.color.glass_bg_elevated'))
+    .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, {
+      colorMode: ThemeColorMode.SYSTEM,
+      adaptiveColor: AdaptiveColor.DEFAULT,
+      scale: 1.0
+    })
+    .border({ width: { right: 1 }, color: $r('app.color.dashboard_border') })
   }
 
   private buildTabBarStyle(icon: Resource, title: string): BottomTabBarStyle {
@@ -274,6 +371,23 @@ struct Index {
         .backgroundColor($r('app.color.page_background'))
       } else if (!this.isConnected) {
         ServerConfigPage({ isEmbeddedRoot: true })
+      } else if (TpBreakpoint.isTabletRail(this.windowBreakpoint)) {
+        Row({ space: 0 }) {
+          this.tabletNavigationRail()
+          Stack() {
+            if (this.currentTabIndex === 0) {
+              DashboardPage()
+            } else if (this.currentTabIndex === 1) {
+              TorrentListPage()
+            } else {
+              SettingsPage()
+            }
+          }
+          .layoutWeight(1)
+          .height('100%')
+        }
+        .width('100%')
+        .height('100%')
       } else {
         HdsTabs({ index: this.currentTabIndex, controller: this.tabsController }) {
           TabContent() { DashboardPage() }

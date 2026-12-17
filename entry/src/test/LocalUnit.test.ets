@@ -18,6 +18,7 @@ import { AppLockService } from '../main/ets/service/AppLockService';
 import { HttpClient } from '../main/ets/network/HttpClient';
 import { TpLayoutMath, TpRadius } from '../main/ets/ui/tokens/TpTokens';
 import { TpChartMath, PieceSummary } from '../main/ets/ui/utils/TpChartMath';
+import { TpBreakpoint } from '../main/ets/ui/utils/TpBreakpoint';
 import { ServerLogEntry, PeerLogEntry, ServerLogType } from '../main/ets/model/ServerLogEntry';
 
 export default function localUnitTest() {
@@ -441,6 +442,28 @@ export default function localUnitTest() {
       expect(TpChartMath.isVideoFile('readme.txt')).assertFalse();
       expect(TpChartMath.isSubtitleFile('Episode01.chs.ass')).assertTrue();
       expect(TpChartMath.isSubtitleFile('cover.jpg')).assertFalse();
+    });
+
+    it('resolves responsive window breakpoints and layout predicates accurately', 0, () => {
+      expect(TpBreakpoint.resolve(0)).assertEqual('sm');
+      expect(TpBreakpoint.resolve(360)).assertEqual('sm');
+      expect(TpBreakpoint.resolve(599)).assertEqual('sm');
+      expect(TpBreakpoint.resolve(600)).assertEqual('md');
+      expect(TpBreakpoint.resolve(839)).assertEqual('md');
+      expect(TpBreakpoint.resolve(840)).assertEqual('lg');
+      expect(TpBreakpoint.resolve(1280)).assertEqual('lg');
+
+      expect(TpBreakpoint.isWide('sm')).assertFalse();
+      expect(TpBreakpoint.isWide('md')).assertTrue();
+      expect(TpBreakpoint.isWide('lg')).assertTrue();
+
+      expect(TpBreakpoint.isTabletRail('sm')).assertFalse();
+      expect(TpBreakpoint.isTabletRail('md')).assertFalse();
+      expect(TpBreakpoint.isTabletRail('lg')).assertTrue();
+
+      expect(TpBreakpoint.resolveGridColumns('sm', 1, 2, 4)).assertEqual(1);
+      expect(TpBreakpoint.resolveGridColumns('md', 1, 2, 4)).assertEqual(2);
+      expect(TpBreakpoint.resolveGridColumns('lg', 1, 2, 4)).assertEqual(4);
     });
   });
 }

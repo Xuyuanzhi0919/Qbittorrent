@@ -32,7 +32,8 @@ export struct TorrentDetailPage {
   @StorageLink('isAppForeground') @Watch('onPollingConfigChanged') isAppForeground: boolean = true;
   @StorageLink('pollingInterval') @Watch('onPollingConfigChanged') pollingInterval: number = AppConstants.DEFAULT_POLLING_INTERVAL;
   @StorageProp('topAvoidHeight') topAvoidHeight: number = 48;
-  @Prop torrentHash: string = '';
+  @Prop @Watch('onTorrentHashChanged') torrentHash: string = '';
+  @Prop isEmbeddedPane: boolean = false;
   @State torrentInfo: TorrentInfo = new TorrentInfo();
   @State files: TorrentFile[] = [];
   @State pieceStates: number[] = [];
@@ -93,6 +94,20 @@ export struct TorrentDetailPage {
       this.contentOffsetY = 0;
     });
     this.ambientBreath = true;
+  }
+
+  private onTorrentHashChanged(): void {
+    if (this.torrentHash.length === 0) {
+      return;
+    }
+    this.torrentInfo = new TorrentInfo();
+    this.files = [];
+    this.pieceStates = [];
+    this.trackers = [];
+    this.peers = [];
+    this.peerRid = 0;
+    this.fileFilterMode = 0;
+    this.loadData(true, false);
   }
 
   private triggerHaptic(_effectId: string = 'haptic.effect.soft'): void {
@@ -758,93 +773,104 @@ export struct TorrentDetailPage {
     return `${dlText}  ${ulText}`;
   }
 
-  build() {
-    NavDestination() {
-      Stack({ alignContent: Alignment.Bottom }) {
+  @Builder
+  private detailContent() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      if (!this.isEmbeddedPane) {
         TpAuroraBackdrop()
+      }
 
-        Column({ space: 12 }) {
-          if (this.actionMessage.length > 0) {
-            this.actionBanner()
-          }
-          this.headerSection()
-          this.heroSection()
-          this.segmentSection()
+      Column({ space: 12 }) {
+        if (this.actionMessage.length > 0) {
+          this.actionBanner()
+        }
+        this.headerSection()
+        this.heroSection()
+        this.segmentSection()
 
-          Refresh({ refreshing: $$this.isPullRefreshing }) {
-            Scroll(this.contentScroller) {
-              Column({ space: 0 }) {
-                if (this.selectedTab === 0) {
-                  this.overviewSection()
-                } else if (this.selectedTab === 1) {
-                  this.filesSection()
-                } else if (this.selectedTab === 2) {
-                  this.peersSection()
-                } else {
-                  this.trackersSection()
-                }
-                Blank()
-                  .height(114)
+        Refresh({ refreshing: $$this.isPullRefreshing }) {
+          Scroll(this.contentScroller) {
+            Column({ space: 0 }) {
+              if (this.selectedTab === 0) {
+                this.overviewSection()
+              } else if (this.selectedTab === 1) {
+                this.filesSection()
+              } else if (this.selectedTab === 2) {
+                this.peersSection()
+              } else {
+                this.trackersSection()
               }
-              .width('100%')
+              Blank()
+                .height(114)
             }
-            .align(Alignment.Top).scrollBar(BarState.Off)
-            .edgeEffect(EdgeEffect.Spring)
             .width('100%')
           }
-          .onRefreshing(() => {
-            this.loadData(false, true);
-          })
+          .align(Alignment.Top).scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
           .width('100%')
-          .layoutWeight(1)
         }
+        .onRefreshing(() => {
+          this.loadData(false, true);
+        })
         .width('100%')
-        .height('100%')
-        .padding({ left: 16, right: 16, top: this.topAvoidHeight + 10, bottom: 0 })
-        .opacity(this.contentOpacity)
-        .translate({ y: this.contentOffsetY })
-        .blur(this.pendingDeleteMode.length > 0 || this.pendingFilePriorityIndex >= 0 ||
-          this.showSpeedLimitSheet || this.showRenameSheet || this.showLocationSheet ||
-          this.showAddTrackerSheet || this.editingTrackerOrigUrl.length > 0 || this.showShareLimitSheet ? 16 : 0)
-        .animation({ duration: 220, curve: Curve.EaseOut })
-
-        this.bottomActionBar()
-
-        if (this.pendingDeleteMode.length > 0) {
-          this.deleteConfirmDialog()
-        }
-        if (this.pendingFilePriorityIndex >= 0) {
-          this.filePrioritySheet()
-        }
-        if (this.showSpeedLimitSheet) {
-          this.speedLimitSheet()
-        }
-        if (this.showRenameSheet) {
-          this.renameSheet()
-        }
-        if (this.showLocationSheet) {
-          this.locationSheet()
-        }
-        if (this.showAddTrackerSheet) {
-          this.addTrackerSheet()
-        }
-        if (this.editingTrackerOrigUrl.length > 0) {
-          this.editTrackerSheet()
-        }
-        if (this.showShareLimitSheet) {
-          this.shareLimitSheet()
-        }
+        .layoutWeight(1)
       }
       .width('100%')
       .height('100%')
-      .backgroundColor($r('app.color.page_background'))
+      .padding({ left: 16, right: 16, top: this.isEmbeddedPane ? this.topAvoidHeight + 8 : this.topAvoidHeight + 10, bottom: 0 })
+      .opacity(this.contentOpacity)
+      .translate({ y: this.contentOffsetY })
+      .blur(this.pendingDeleteMode.length > 0 || this.pendingFilePriorityIndex >= 0 ||
+        this.showSpeedLimitSheet || this.showRenameSheet || this.showLocationSheet ||
+        this.showAddTrackerSheet || this.editingTrackerOrigUrl.length > 0 || this.showShareLimitSheet ? 16 : 0)
+      .animation({ duration: 220, curve: Curve.EaseOut })
+
+      this.bottomActionBar()
+
+      if (this.pendingDeleteMode.length > 0) {
+        this.deleteConfirmDialog()
+      }
+      if (this.pendingFilePriorityIndex >= 0) {
+        this.filePrioritySheet()
+      }
+      if (this.showSpeedLimitSheet) {
+        this.speedLimitSheet()
+      }
+      if (this.showRenameSheet) {
+        this.renameSheet()
+      }
+      if (this.showLocationSheet) {
+        this.locationSheet()
+      }
+      if (this.showAddTrackerSheet) {
+        this.addTrackerSheet()
+      }
+      if (this.editingTrackerOrigUrl.length > 0) {
+        this.editTrackerSheet()
+      }
+      if (this.showShareLimitSheet) {
+        this.shareLimitSheet()
+      }
     }
-    .hideTitleBar(true)
-    .backgroundColor($r('app.color.page_background'))
-    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
-    .onReady((context: NavDestinationContext) => {
-      this.pathStack = context.pathStack;
-    })
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.isEmbeddedPane ? Color.Transparent : $r('app.color.page_background'))
+  }
+
+  build() {
+    if (this.isEmbeddedPane) {
+      this.detailContent()
+    } else {
+      NavDestination() {
+        this.detailContent()
+      }
+      .hideTitleBar(true)
+      .backgroundColor($r('app.color.page_background'))
+      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
+      .onReady((context: NavDestinationContext) => {
+        this.pathStack = context.pathStack;
+      })
+    }
   }
 
   @Builder
@@ -879,6 +905,7 @@ export struct TorrentDetailPage {
   headerSection() {
     TpTopBar({
       title: '任务详情',
+      showBack: !this.isEmbeddedPane,
       onBack: () => {
         this.pathStack.pop();
       }

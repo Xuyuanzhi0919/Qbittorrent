@@ -17,6 +17,7 @@ import {
   FloatingBottomSheet,
   CenterAlertDialog,
   TpAuroraBackdrop,
+  TpBreakpoint,
   TpSegmentedControl,
   TpToastBanner,
   TpSheetHeader,
@@ -31,6 +32,7 @@ export struct SettingsPage {
   private service: QbittorrentService = AppService.getService();
   @StorageLink('isConnected') @Watch('onConnectionStateChanged') isConnected: boolean = false;
   @StorageLink('rootTabBarReserveHeight') rootTabBarReserveHeight: number = 0;
+  @StorageProp('windowBreakpoint') windowBreakpoint: string = TpBreakpoint.SM;
   @StorageProp('topAvoidHeight') topAvoidHeight: number = 48;
   @State serverUrl: string = '';
   @State serverUsername: string = '';
@@ -615,19 +617,43 @@ export struct SettingsPage {
       TpAuroraBackdrop()
 
       Scroll() {
-        Column({ space: 14 }) {
-          this.headerSection()
+        Column() {
+          Column({ space: 14 }) {
+            this.headerSection()
 
-          this.statusCard()
+            if (TpBreakpoint.isWide(this.windowBreakpoint)) {
+              Row({ space: 16 }) {
+                Column({ space: 14 }) {
+                  this.statusCard()
+                  this.toolsGroup()
+                }
+                .layoutWeight(1)
 
-          this.toolsGroup()
-          this.preferencesGroup()
-          this.disconnectArea()
-          this.quietFooterInfo()
-          Blank().height(this.rootTabBarReserveHeight + 14)
+                Column({ space: 14 }) {
+                  this.preferencesGroup()
+                  this.disconnectArea()
+                  this.quietFooterInfo()
+                }
+                .layoutWeight(1)
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Top)
+            } else {
+              this.statusCard()
+
+              this.toolsGroup()
+              this.preferencesGroup()
+              this.disconnectArea()
+              this.quietFooterInfo()
+            }
+            Blank().height(this.rootTabBarReserveHeight + 14)
+          }
+          .width('100%')
+          .constraintSize({ maxWidth: 1040 })
+          .padding({ left: 16, right: 16, top: this.topAvoidHeight + 10 })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: this.topAvoidHeight + 10 })
+        .alignItems(HorizontalAlign.Center)
       }
       .align(Alignment.Top).scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)

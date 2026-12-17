@@ -14,3 +14,4 @@ export { TpFormField } from './components/TpFormField';
 export { TpChartMath, PieceSummary } from './utils/TpChartMath';
 export { TpSpeedChart } from './components/TpSpeedChart';
 export { TpPieceHeatmap } from './components/TpPieceHeatmap';
+export { TpBreakpoint } from './utils/TpBreakpoint';

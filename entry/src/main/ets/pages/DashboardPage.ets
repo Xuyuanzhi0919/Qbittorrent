@@ -10,11 +10,12 @@ import { AppService } from './Index';
 import { motion } from '@kit.MultimodalAwarenessKit';
 
 import { ProgressBar } from '../components/ProgressBar';
-import { FloatingBottomSheet, CenterAlertDialog, TpAuroraBackdrop, TpFormField, TpGlassCard, TpSpeedChart, TpChartMath, TpHaptics } from '../ui';
+import { FloatingBottomSheet, CenterAlertDialog, TpAuroraBackdrop, TpBreakpoint, TpFormField, TpGlassCard, TpSpeedChart, TpChartMath, TpHaptics } from '../ui';
 
 @Component
 export struct DashboardPage {
   @StorageLink('rootTabBarReserveHeight') rootTabBarReserveHeight: number = 0;
+  @StorageProp('windowBreakpoint') windowBreakpoint: string = TpBreakpoint.SM;
   @StorageLink('currentTabIndex') @Watch('onPollingContextChanged') currentTabIndex: number = 0;
   @StorageLink('isAppForeground') @Watch('onPollingContextChanged') isAppForeground: boolean = true;
   @StorageLink('pollingInterval') @Watch('onPollingContextChanged') pollingInterval: number = AppConstants.DEFAULT_POLLING_INTERVAL;
@@ -701,20 +702,42 @@ export struct DashboardPage {
 
       Refresh({ refreshing: $$this.isPullRefreshing }) {
         Scroll() {
-          Column({ space: 9 }) {
-            if (this.actionMessage.length > 0) {
-              this.actionBanner()
-            }
-            this.headerSection()
-            this.heroSection()
-            this.quickControlStrip()
-            this.speedTrendCard()
-            this.bentoGrid()
+          Column() {
+            Column({ space: 10 }) {
+              if (this.actionMessage.length > 0) {
+                this.actionBanner()
+              }
+              this.headerSection()
+              if (TpBreakpoint.isWide(this.windowBreakpoint)) {
+                Row({ space: 12 }) {
+                  Column({ space: 10 }) {
+                    this.heroSection()
+                    this.quickControlStrip()
+                  }
+                  .layoutWeight(52)
 
-            this.tasksSection()
+                  Column({ space: 10 }) {
+                    this.speedTrendCard()
+                  }
+                  .layoutWeight(48)
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Top)
+              } else {
+                this.heroSection()
+                this.quickControlStrip()
+                this.speedTrendCard()
+              }
+              this.bentoGrid()
+
+              this.tasksSection()
+            }
+            .width('100%')
+            .constraintSize({ maxWidth: 1120 })
+            .padding({ left: 16, right: 16, top: 56, bottom: this.rootTabBarReserveHeight + 66 })
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 56, bottom: this.rootTabBarReserveHeight + 66 })
+          .alignItems(HorizontalAlign.Center)
         }
         .scrollBar(BarState.Off)
         .align(Alignment.Top).edgeEffect(EdgeEffect.Spring)

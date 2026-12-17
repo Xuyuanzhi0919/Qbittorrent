@@ -1259,51 +1259,56 @@ export struct ServerConfigPage {
       this.ambientBackground()
 
       Scroll() {
-        Column({ space: 20 }) {
-          if (!this.isEmbeddedRoot) {
-            Row() {
+        Column() {
+          Column({ space: 20 }) {
+            if (!this.isEmbeddedRoot) {
               Row() {
-                Image($r('app.media.tp_back'))
-                  .width(18)
-                  .height(18)
+                Row() {
+                  Image($r('app.media.tp_back'))
+                    .width(18)
+                    .height(18)
+                }
+                .width(38)
+                .height(38)
+                .borderRadius(19)
+                .justifyContent(FlexAlign.Center)
+                .backgroundColor($r('app.color.card_background'))
+                .border({ width: 1, color: $r('app.color.dashboard_border') })
+                .onClick(() => {
+                  AppService.getNavPathStack().pop();
+                })
+                Blank()
               }
-              .width(38)
-              .height(38)
-              .borderRadius(19)
-              .justifyContent(FlexAlign.Center)
-              .backgroundColor($r('app.color.card_background'))
-              .border({ width: 1, color: $r('app.color.dashboard_border') })
-              .onClick(() => {
-                AppService.getNavPathStack().pop();
-              })
-              Blank()
+              .width('100%')
+            }
+
+            this.heroHeader()
+
+            this.formCard()
+
+            Column({ space: 12 }) {
+              this.primaryActionButton()
+
+              Text('支持扫码 / 安全粘贴导入 · 兼容 qBittorrent 4.x / 5.x')
+                .fontSize(11)
+                .fontColor($r('app.color.text_hint'))
+                .textAlign(TextAlign.Center)
+                .width('100%')
+                .opacity(this.ctaOpacity)
             }
             .width('100%')
           }
-
-          this.heroHeader()
-
-          this.formCard()
-
-          Column({ space: 12 }) {
-            this.primaryActionButton()
-
-            Text('支持扫码 / 安全粘贴导入 · 兼容 qBittorrent 4.x / 5.x')
-              .fontSize(11)
-              .fontColor($r('app.color.text_hint'))
-              .textAlign(TextAlign.Center)
-              .width('100%')
-              .opacity(this.ctaOpacity)
-          }
           .width('100%')
+          .constraintSize({ maxWidth: 560 })
+          .padding({
+            top: this.isEmbeddedRoot ? 56 : 44,
+            bottom: 40,
+            left: 20,
+            right: 20
+          })
         }
         .width('100%')
-        .padding({
-          top: this.isEmbeddedRoot ? 56 : 44,
-          bottom: 40,
-          left: 20,
-          right: 20
-        })
+        .alignItems(HorizontalAlign.Center)
       }
       .align(Alignment.Top)
       .width('100%')
