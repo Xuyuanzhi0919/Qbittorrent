@@ -70,6 +70,10 @@ export class TorrentInfo {
     return this.dlspeed > 0 || this.upspeed > 0;
   }
 
+  isError(): boolean {
+    return this.state === 'error' || this.state === 'missingFiles';
+  }
+
   getStateLabel(): string {
     const stateMap: Record<string, string> = {
       'downloading': '下载中',

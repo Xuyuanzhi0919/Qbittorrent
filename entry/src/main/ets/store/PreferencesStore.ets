@@ -568,7 +568,10 @@ export class PreferencesStore {
     }
     try {
       const mode: string = await this.prefs.get('download_view_mode', 'media') as string;
-      return mode === 'classic' ? 'classic' : 'media';
+      if (mode === 'classic' || mode === 'compact') {
+        return mode;
+      }
+      return 'media';
     } catch (err) {
       return 'media';
     }

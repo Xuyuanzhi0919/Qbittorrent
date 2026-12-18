@@ -31,6 +31,7 @@ import { MediaGroupAggregator, MediaTitleParser } from '../main/ets/common/utils
 import { PruneCandidate, PrunePolicy, PtAssetAnalyzer, PtSiteAsset } from '../main/ets/model/PtAssetModel';
 import { LiveDownloadService, LiveDownloadSnapshot } from '../main/ets/service/LiveDownloadService';
 import { TpToast } from '../main/ets/ui/utils/TpToast';
+import { LazyListDataSource, LiveTorrentIndex } from '../main/ets/common/utils/LazyListDataSource';
 
 export default function localUnitTest() {
   describe('FormatUtilsTests', () => {
@@ -779,6 +780,29 @@ export default function localUnitTest() {
       expect(TpToast.inferType('请先连接 qBittorrent 服务器')).assertEqual('warning');
       expect(TpToast.inferType('已开启备用限速（龟速模式）')).assertEqual('success');
       expect(TpToast.inferType('节点响应 42 ms')).assertEqual('info');
+    });
+
+    it('indexes torrents in O(1), diffs LazyListDataSource keys, and detects error states', 0, () => {
+      const okItem: TorrentInfo = TorrentInfo.fromJson({ 'hash': 'h1', 'name': 'Movie A', 'state': 'uploading', 'upspeed': 2048 });
+      const errItem: TorrentInfo = TorrentInfo.fromJson({ 'hash': 'h2', 'name': 'Movie B', 'state': 'missingFiles' });
+      expect(okItem.isError()).assertFalse();
+      expect(okItem.isActive()).assertTrue();
+      expect(errItem.isError()).assertTrue();
+
+      LiveTorrentIndex.rebuild([okItem, errItem]);
+      expect(LiveTorrentIndex.size()).assertEqual(2);
+      expect(LiveTorrentIndex.find('h2')?.name).assertEqual('Movie B');
+      expect(LiveTorrentIndex.find('missing') === null).assertTrue();
+
+      const ds: LazyListDataSource<TorrentInfo> = new LazyListDataSource<TorrentInfo>();
+      const changed1: boolean = ds.replaceWithKeys([okItem, errItem], (t: TorrentInfo) => t.hash);
+      expect(changed1).assertTrue();
+      expect(ds.totalCount()).assertEqual(2);
+
+      const okUpdated: TorrentInfo = TorrentInfo.fromJson({ 'hash': 'h1', 'name': 'Movie A', 'state': 'uploading', 'upspeed': 4096 });
+      const changed2: boolean = ds.replaceWithKeys([okUpdated, errItem], (t: TorrentInfo) => t.hash);
+      expect(changed2).assertFalse();
+      expect(ds.getData(0).upspeed).assertEqual(4096);
     });
   });
 }

@@ -1,9 +1,11 @@
 import { curves } from '@kit.ArkUI';
 import { hdsEffect } from '@kit.UIDesignKit';
 import { TorrentInfo } from '../model/TorrentInfo';
-import { MediaDisplayUnit, ParsedMediaMeta } from '../model/MediaInfo';
+import { MediaDisplayUnit, ParsedMediaMeta, TmdbMetadata } from '../model/MediaInfo';
 import { MediaTitleParser } from '../common/utils/MediaTitleParser';
 import { FormatUtils } from '../common/utils/FormatUtils';
+import { LiveTorrentIndex } from '../common/utils/LazyListDataSource';
+import { TmdbService } from '../service/TmdbService';
 import { ProgressBar } from './ProgressBar';
 import { TpHaptics } from '../ui';
 
@@ -14,7 +16,8 @@ export struct MediaSeriesGroupCard {
   @Prop tmdbTitle: string = '';
   @Prop tmdbRating: number = 0;
   @Prop activeDetailHash: string = '';
-  @Consume('liveTorrents') liveTorrents: TorrentInfo[];
+  @Consume('liveTorrentsTick') liveTick: number;
+  @Consume('tmdbVersionTick') tmdbTick: number;
   @Consume('listSelectionMode') selectionMode: boolean;
   @Consume('listSelectedHashes') selectedHashes: string[];
   @State expanded: boolean = false;
@@ -41,23 +44,53 @@ export struct MediaSeriesGroupCard {
     }
   }
 
+  private resolveLiveTmdbMeta(): TmdbMetadata | null {
+    if (this.tmdbTick < 0) {
+      return null;
+    }
+    const tmdb: TmdbService = TmdbService.getInstance();
+    const primary: TmdbMetadata | null = tmdb.getCachedMeta(this.unit.primaryMeta.getTmdbCacheKey());
+    if (primary !== null) {
+      return primary;
+    }
+    if (this.unit.torrents.length > 0) {
+      return tmdb.getCachedMeta(`manual:${this.unit.torrents[0].hash}`);
+    }
+    return null;
+  }
+
+  private resolvePosterUrl(): string {
+    const liveUrl: string = TmdbService.getInstance().buildPosterUrl(this.resolveLiveTmdbMeta());
+    if (liveUrl.trim().length > 0) {
+      return liveUrl;
+    }
+    return this.posterUrl;
+  }
+
+  private resolveTmdbRating(): number {
+    const meta: TmdbMetadata | null = this.resolveLiveTmdbMeta();
+    if (meta !== null && meta.voteAverage > 0) {
+      return meta.voteAverage;
+    }
+    return this.tmdbRating;
+  }
+
   private hasPosterBackdrop(): boolean {
-    return this.posterUrl.trim().length > 0;
+    return this.resolvePosterUrl().trim().length > 0;
   }
 
   private getLiveTorrent(fallback: TorrentInfo): TorrentInfo {
-    const hash: string = fallback.hash;
-    if (hash.length > 0 && this.liveTorrents && this.liveTorrents.length > 0) {
-      for (let i: number = 0; i < this.liveTorrents.length; i++) {
-        if (this.liveTorrents[i].hash === hash) {
-          return this.liveTorrents[i];
-        }
-      }
+    if (this.liveTick < 0) {
+      return fallback;
     }
-    return fallback;
+    return LiveTorrentIndex.get(fallback.hash, fallback);
   }
 
   private getDisplayTitle(): string {
+    const liveMeta: TmdbMetadata | null = this.resolveLiveTmdbMeta();
+    if (liveMeta !== null && liveMeta.title.trim().length > 0) {
+      return liveMeta.title.trim();
+    }
     if (this.tmdbTitle.trim().length > 0) {
       return this.tmdbTitle.trim();
     }
@@ -111,7 +144,7 @@ export struct MediaSeriesGroupCard {
   posterBackdrop() {
     if (this.hasPosterBackdrop()) {
       Stack() {
-        Image(this.posterUrl)
+        Image(this.resolvePosterUrl())
           .width('100%')
           .height('100%')
           .objectFit(ImageFit.Cover)
@@ -147,7 +180,7 @@ export struct MediaSeriesGroupCard {
         Row({ space: 12 }) {
           Stack({ alignContent: Alignment.BottomStart }) {
             if (this.hasPosterBackdrop()) {
-              Image(this.posterUrl)
+              Image(this.resolvePosterUrl())
                 .width('100%')
                 .height('100%')
                 .objectFit(ImageFit.Cover)
@@ -170,8 +203,8 @@ export struct MediaSeriesGroupCard {
               .borderRadius(12)
             }
 
-            if (this.tmdbRating > 0) {
-              Text(`★ ${this.tmdbRating.toFixed(1)}`)
+            if (this.resolveTmdbRating() > 0) {
+              Text(`★ ${this.resolveTmdbRating().toFixed(1)}`)
                 .fontSize(9)
                 .fontWeight(FontWeight.Bold)
                 .fontColor('#FDE047')
