@@ -148,6 +148,21 @@ export class TmdbService {
     return '';
   }
 
+  async prefetchWindow(
+    units: MediaDisplayUnit[],
+    startIndex: number,
+    endIndex: number,
+    onUpdated: () => void
+  ): Promise<void> {
+    if (units.length === 0) {
+      return;
+    }
+    const safeStart: number = Math.max(0, startIndex - 4);
+    const safeEnd: number = Math.min(units.length, Math.max(endIndex + 10, safeStart + 18));
+    const windowSlice: MediaDisplayUnit[] = units.slice(safeStart, safeEnd);
+    await this.prefetchUnits(windowSlice, onUpdated);
+  }
+
   async prefetchUnits(units: MediaDisplayUnit[], onUpdated: () => void): Promise<void> {
     await this.ensureInitialized();
     if (!this.config.hasAnySourceEnabled() || units.length === 0) {

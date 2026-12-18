@@ -6,7 +6,9 @@ import { TorrentInfo } from '../model/TorrentInfo';
 import { BatchTrackerResult, TrackerHealthHelper } from '../model/TrackerHealth';
 import { MediaDisplayUnit, ParsedMediaMeta, TmdbMetadata } from '../model/MediaInfo';
 import { MediaGroupAggregator, MediaTitleParser } from '../common/utils/MediaTitleParser';
+import { LazyListDataSource, LiveTorrentIndex } from '../common/utils/LazyListDataSource';
 import { TorrentListItem } from '../components/TorrentListItem';
+import { CompactTorrentItem } from '../components/CompactTorrentItem';
 import { MediaTorrentCard } from '../components/MediaTorrentCard';
 import { MediaSeriesGroupCard } from '../components/MediaSeriesGroupCard';
 import { TmdbService } from '../service/TmdbService';
@@ -30,17 +32,23 @@ export struct TorrentListPage {
   @StorageLink('downloadTabScrollToTopToken') @Watch('onScrollToTopRequested') downloadTabScrollToTopToken: number = 0;
   @StorageLink('torrentListRefreshToken') @Watch('onRefreshRequested') torrentListRefreshToken: number = 0;
   @StorageLink('tmdbConfigVersion') @Watch('onTmdbConfigChanged') tmdbConfigVersion: number = 0;
-  private readonly filterTabs: string[] = ['全部', '下载中', '已暂停', '已完成'];
+  private readonly filterTabs: string[] = ['全部', '活跃', '下载中', '已暂停', '已完成', '异常'];
   private readonly sortLabels: string[] = ['按速率', '最近添加', '剩余时间', '按大小'];
   private readonly sortValues: string[] = ['dlspeed', 'added_on', 'eta', 'size'];
 
-  @Provide('liveTorrents') torrents: TorrentInfo[] = [];
+  @State torrents: TorrentInfo[] = [];
+  @Provide('liveTorrentsTick') liveTorrentsTick: number = 0;
   @State activeDetailHash: string = '';
   @State selectedTab: number = 0;
   @State currentSort: string = 'dlspeed';
   @State searchQuery: string = '';
   @State selectedTagFilter: string = '';
   @State selectedCategoryFilter: string = '';
+  @State selectedTrackerFilter: string = '';
+  @State trackerFilterOptions: string[] = [];
+  @State tabCounts: number[] = [0, 0, 0, 0, 0, 0];
+  @State visibleTorrentCount: number = 0;
+  @State showBackToTop: boolean = false;
   @State isLoading: boolean = false;
   @State isRefreshing: boolean = false;
   @State isPullRefreshing: boolean = false;
@@ -79,7 +87,7 @@ export struct TorrentListPage {
   @State filterIconTick: number = 0;
   @State multiIconTick: number = 0;
   @State viewMode: string = 'media';
-  @State tmdbVersion: number = 0;
+  @Provide('tmdbVersionTick') tmdbVersion: number = 0;
   @State viewIconTick: number = 0;
   @State @Watch('onAnySheetChanged') showManualMatchSheet: boolean = false;
   @State manualMatchCacheKey: string = '';
@@ -87,6 +95,9 @@ export struct TorrentListPage {
   @State manualMatchResults: TmdbMetadata[] = [];
   @State isSearchingManualMatch: boolean = false;
   @State segmentBarWidth: number = 0;
+  @State headerNaturalHeight: number = 0;
+  @State listModeOpacity: number = 1;
+  @State listModeOffsetY: number = 0;
   @State ambientBreath: boolean = false;
   @State contentOpacity: number = 0;
   @State contentOffsetY: number = 14;
@@ -96,6 +107,15 @@ export struct TorrentListPage {
   private queuedRefreshFromPull: boolean = false;
   private isContextMenuOpen: boolean = false;
   private pollingTimer: number = -1;
+  private torrentDataSource: LazyListDataSource<TorrentInfo> = new LazyListDataSource<TorrentInfo>();
+  private mediaUnitDataSource: LazyListDataSource<MediaDisplayUnit> = new LazyListDataSource<MediaDisplayUnit>();
+  private cachedVisibleTorrents: TorrentInfo[] = [];
+  private cachedVisibleMediaUnits: MediaDisplayUnit[] = [];
+  private visibleStartIndex: number = 0;
+  private visibleEndIndex: number = 14;
+  private debouncedSearchQuery: string = '';
+  private searchDebounceTimer: number = -1;
+  private tmdbScrollTimer: number = -1;
 
   aboutToAppear(): void {
     this.initMediaPreferences();
@@ -112,31 +132,128 @@ export struct TorrentListPage {
 
   private async initMediaPreferences(): Promise<void> {
     this.viewMode = await PreferencesStore.getInstance().loadDownloadViewMode();
+    this.rebuildDerivedList();
     await TmdbService.getInstance().ensureInitialized();
     this.tmdbVersion += 1;
     this.prefetchTmdbForVisible();
   }
 
-  private toggleViewMode(): void {
-    this.viewMode = this.viewMode === 'media' ? 'classic' : 'media';
+  private setViewMode(mode: string): void {
+    if (this.viewMode === mode) {
+      return;
+    }
+    this.viewMode = mode;
+    this.headerVisible = true;
+    this.listModeOpacity = 0.25;
+    this.listModeOffsetY = 6;
     PreferencesStore.getInstance().saveDownloadViewMode(this.viewMode);
+    this.rebuildDerivedList();
+    this.getUIContext().animateTo({ curve: curves.responsiveSpringMotion(0.30, 0.90) }, () => {
+      this.listModeOpacity = 1;
+      this.listModeOffsetY = 0;
+    });
     if (this.viewMode === 'media') {
       this.prefetchTmdbForVisible();
     }
   }
 
+  private getViewModeIndex(): number {
+    if (this.viewMode === 'media') {
+      return 0;
+    }
+    if (this.viewMode === 'classic') {
+      return 1;
+    }
+    return 2;
+  }
+
+  private toggleViewMode(): void {
+    if (this.viewMode === 'media') {
+      this.viewMode = 'classic';
+    } else if (this.viewMode === 'classic') {
+      this.viewMode = 'compact';
+    } else {
+      this.viewMode = 'media';
+    }
+    PreferencesStore.getInstance().saveDownloadViewMode(this.viewMode);
+    this.rebuildDerivedList();
+    if (this.viewMode === 'media') {
+      this.prefetchTmdbForVisible();
+    }
+  }
+
+  private getViewModeLabel(): string {
+    if (this.viewMode === 'media') {
+      return '影视';
+    }
+    if (this.viewMode === 'compact') {
+      return '紧凑';
+    }
+    return '列表';
+  }
+
+  private getViewModeIcon(): Resource {
+    if (this.viewMode === 'media') {
+      return $r('sys.symbol.play_fill');
+    }
+    if (this.viewMode === 'compact') {
+      return $r('sys.symbol.list_bullet');
+    }
+    return $r('sys.symbol.doc_text');
+  }
+
   private getVisibleMediaUnits(): MediaDisplayUnit[] {
-    return MediaGroupAggregator.groupTorrents(this.getVisibleTorrents());
+    return this.cachedVisibleMediaUnits;
   }
 
   private prefetchTmdbForVisible(): void {
-    if (this.viewMode !== 'media' || this.torrents.length === 0) {
+    if (this.viewMode !== 'media' || this.cachedVisibleMediaUnits.length === 0) {
       return;
     }
-    const units: MediaDisplayUnit[] = this.getVisibleMediaUnits();
-    TmdbService.getInstance().prefetchUnits(units, () => {
-      this.tmdbVersion += 1;
-    });
+    TmdbService.getInstance().prefetchWindow(
+      this.cachedVisibleMediaUnits,
+      this.visibleStartIndex,
+      this.visibleEndIndex,
+      () => {
+        this.tmdbVersion += 1;
+      }
+    );
+  }
+
+  private scheduleViewportTmdbPrefetch(): void {
+    if (this.viewMode !== 'media') {
+      return;
+    }
+    if (this.tmdbScrollTimer >= 0) {
+      clearTimeout(this.tmdbScrollTimer);
+    }
+    this.tmdbScrollTimer = setTimeout(() => {
+      this.tmdbScrollTimer = -1;
+      this.prefetchTmdbForVisible();
+    }, 220);
+  }
+
+  private scheduleSearchRebuild(value: string): void {
+    this.searchQuery = value;
+    if (this.searchDebounceTimer >= 0) {
+      clearTimeout(this.searchDebounceTimer);
+      this.searchDebounceTimer = -1;
+    }
+    const trimmed: string = value.trim();
+    if (trimmed.length === 0) {
+      this.debouncedSearchQuery = '';
+      this.rebuildDerivedList();
+      this.clearSelectionState();
+      this.onScrollToTopRequested();
+      return;
+    }
+    this.searchDebounceTimer = setTimeout(() => {
+      this.searchDebounceTimer = -1;
+      this.debouncedSearchQuery = value;
+      this.rebuildDerivedList();
+      this.clearSelectionState();
+      this.onScrollToTopRequested();
+    }, 250);
   }
 
   private getTmdbMetaForUnit(unit: MediaDisplayUnit): TmdbMetadata | null {
@@ -171,8 +288,7 @@ export struct TorrentListPage {
   }
 
   private getMediaUnitRenderKey(unit: MediaDisplayUnit): string {
-    const pct: number = Math.round(unit.avgProgress * 100);
-    return `${unit.unitKey}_${unit.torrents.length}_${pct}_${unit.totalDlSpeed}_${unit.totalUpSpeed}_${unit.completedCount}_${this.tmdbVersion}`;
+    return unit.unitKey;
   }
 
   private async handleToggleGroupPause(hashes: string[], shouldResume: boolean): Promise<void> {
@@ -196,6 +312,14 @@ export struct TorrentListPage {
 
   aboutToDisappear(): void {
     this.stopAutoRefresh();
+    if (this.searchDebounceTimer >= 0) {
+      clearTimeout(this.searchDebounceTimer);
+      this.searchDebounceTimer = -1;
+    }
+    if (this.tmdbScrollTimer >= 0) {
+      clearTimeout(this.tmdbScrollTimer);
+      this.tmdbScrollTimer = -1;
+    }
     AppStorage.setOrCreate('showRootTabBar', true);
   }
 
@@ -295,7 +419,7 @@ export struct TorrentListPage {
     }
   }
 
-  private updateHeaderVisibility(): void {
+  private updateHeaderVisibility(scrollOffset: number = 0, scrollState: ScrollState = ScrollState.Idle): void {
     if (TpBreakpoint.isWide(this.windowBreakpoint)) {
       if (!this.headerVisible) {
         this.headerVisible = true;
@@ -303,12 +427,18 @@ export struct TorrentListPage {
       return;
     }
     const offsetY: number = this.contentScroller.currentOffset().yOffset;
-    if (this.headerVisible && offsetY > this.hideHeaderThreshold) {
-      this.headerVisible = false;
+    // Always show header when near top or when user swipes back upward
+    if (!this.headerVisible && (offsetY <= 12 || (scrollState === ScrollState.Scroll && scrollOffset < -8))) {
+      this.headerVisible = true;
       return;
     }
-    if (!this.headerVisible && offsetY < this.showHeaderThreshold) {
-      this.headerVisible = true;
+    // Only collapse header on lists long enough to remain scrollable after collapse
+    const minItemsToCollapse: number = this.viewMode === 'compact' ? 12 : 6;
+    if (this.headerVisible &&
+      this.visibleTorrentCount >= minItemsToCollapse &&
+      offsetY > 48 &&
+      scrollOffset > 4) {
+      this.headerVisible = false;
     }
   }
 
@@ -369,6 +499,7 @@ export struct TorrentListPage {
 
     try {
       this.torrents = await this.service.fetchTorrentList();
+      this.rebuildDerivedList();
       this.trimSelection();
       this.syncActiveDetailHash();
       this.prefetchTmdbForVisible();
@@ -393,13 +524,21 @@ export struct TorrentListPage {
 
   private changeFilter(index: number): void {
     this.selectedTab = index;
+    this.rebuildDerivedList();
     this.clearSelectionState();
     this.onScrollToTopRequested();
+    if (this.viewMode === 'media') {
+      this.prefetchTmdbForVisible();
+    }
   }
 
   private changeSort(index: number): void {
     this.currentSort = this.sortValues[index];
+    this.rebuildDerivedList();
     this.onScrollToTopRequested();
+    if (this.viewMode === 'media') {
+      this.prefetchTmdbForVisible();
+    }
   }
 
   private trimSelection(): void {
@@ -419,59 +558,124 @@ export struct TorrentListPage {
   }
 
   private findTorrent(hash: string): TorrentInfo | null {
-    let i: number = 0;
-    while (i < this.torrents.length) {
-      if (this.torrents[i].hash === hash) {
-        return this.torrents[i];
-      }
-      i += 1;
-    }
-    return null;
+    return LiveTorrentIndex.find(hash);
   }
 
   private matchesTab(torrent: TorrentInfo, index: number): boolean {
     if (index === 1) {
-      return torrent.isDownloading();
+      return torrent.isActive();
     }
     if (index === 2) {
-      return torrent.isPaused();
+      return torrent.isDownloading();
     }
     if (index === 3) {
+      return torrent.isPaused();
+    }
+    if (index === 4) {
       return torrent.isCompleted();
+    }
+    if (index === 5) {
+      return torrent.isError();
     }
     return true;
   }
 
   private tabCount(index: number): number {
-    return this.torrents.filter((torrent: TorrentInfo) => this.matchesTab(torrent, index)).length;
+    if (index >= 0 && index < this.tabCounts.length) {
+      return this.tabCounts[index];
+    }
+    return 0;
   }
 
-  private getVisibleTorrents(): TorrentInfo[] {
+  private getTorrentTrackerDomain(torrent: TorrentInfo): string {
+    if (torrent.tracker.trim().length > 0 && TrackerHealthHelper.isRealTrackerUrl(torrent.tracker)) {
+      return TrackerHealthHelper.extractTrackerDomain(torrent.tracker);
+    }
+    return '';
+  }
+
+  private rebuildDerivedList(): void {
+    LiveTorrentIndex.rebuild(this.torrents);
+
+    let activeCount: number = 0;
+    let downloadingCount: number = 0;
+    let pausedCount: number = 0;
+    let completedCount: number = 0;
+    let errorCount: number = 0;
+    const trackerSet: Set<string> = new Set<string>();
     const visible: TorrentInfo[] = [];
-    const keyword: string = this.searchQuery.trim().toLowerCase();
+    const keyword: string = this.debouncedSearchQuery.trim().toLowerCase();
 
-    let i: number = 0;
-    while (i < this.torrents.length) {
+    for (let i: number = 0; i < this.torrents.length; i++) {
       const torrent: TorrentInfo = this.torrents[i];
+      if (torrent.isActive()) {
+        activeCount += 1;
+      }
+      if (torrent.isDownloading()) {
+        downloadingCount += 1;
+      }
+      if (torrent.isPaused()) {
+        pausedCount += 1;
+      }
+      if (torrent.isCompleted()) {
+        completedCount += 1;
+      }
+      if (torrent.isError()) {
+        errorCount += 1;
+      }
+      const domain: string = this.getTorrentTrackerDomain(torrent);
+      if (domain.length > 0) {
+        trackerSet.add(domain);
+      }
 
-      if (!this.matchesTab(torrent, this.selectedTab) || (keyword.length > 0 && !this.matchesKeyword(torrent, keyword))) {
-        i += 1;
+      if (!this.matchesTab(torrent, this.selectedTab)) {
+        continue;
+      }
+      if (keyword.length > 0 && !this.matchesKeyword(torrent, keyword, domain)) {
         continue;
       }
       if (this.selectedTagFilter.length > 0 && !this.matchesTag(torrent, this.selectedTagFilter)) {
-        i += 1;
         continue;
       }
       if (this.selectedCategoryFilter.length > 0 && torrent.category !== this.selectedCategoryFilter) {
-        i += 1;
         continue;
       }
-
+      if (this.selectedTrackerFilter.length > 0 && domain !== this.selectedTrackerFilter) {
+        continue;
+      }
       visible.push(torrent);
-      i += 1;
     }
+
     visible.sort((a: TorrentInfo, b: TorrentInfo) => this.compareVisibleTorrents(a, b));
-    return visible;
+
+    this.tabCounts = [this.torrents.length, activeCount, downloadingCount, pausedCount, completedCount, errorCount];
+    const nextTrackers: string[] = Array.from(trackerSet).sort();
+    this.trackerFilterOptions = nextTrackers;
+    if (this.selectedTrackerFilter.length > 0 && !trackerSet.has(this.selectedTrackerFilter)) {
+      this.selectedTrackerFilter = '';
+    }
+
+    this.cachedVisibleTorrents = visible;
+    this.visibleTorrentCount = visible.length;
+    if (visible.length < (this.viewMode === 'compact' ? 12 : 6) && !this.headerVisible) {
+      this.headerVisible = true;
+    }
+    this.torrentDataSource.replaceWithKeys(visible, (item: TorrentInfo) => item.hash);
+
+    if (this.viewMode === 'media') {
+      const units: MediaDisplayUnit[] = MediaGroupAggregator.groupTorrents(visible);
+      this.cachedVisibleMediaUnits = units;
+      this.mediaUnitDataSource.replaceWithKeys(units, (unit: MediaDisplayUnit) => unit.unitKey);
+    } else {
+      this.cachedVisibleMediaUnits = [];
+      this.mediaUnitDataSource.clear();
+    }
+
+    this.liveTorrentsTick += 1;
+  }
+
+  private getVisibleTorrents(): TorrentInfo[] {
+    return this.cachedVisibleTorrents;
   }
 
   private compareVisibleTorrents(a: TorrentInfo, b: TorrentInfo): number {
@@ -535,11 +739,12 @@ export struct TorrentListPage {
     return false;
   }
 
-  private matchesKeyword(torrent: TorrentInfo, keyword: string): boolean {
+  private matchesKeyword(torrent: TorrentInfo, keyword: string, trackerDomain: string = ''): boolean {
     const name: string = torrent.name.toLowerCase();
     const tags: string = torrent.tags.toLowerCase();
     const category: string = torrent.category.toLowerCase();
-    return name.includes(keyword) || tags.includes(keyword) || category.includes(keyword);
+    const tracker: string = trackerDomain.toLowerCase();
+    return name.includes(keyword) || tags.includes(keyword) || category.includes(keyword) || tracker.includes(keyword);
   }
 
   private getSelectedCount(): number {
@@ -900,7 +1105,9 @@ export struct TorrentListPage {
   }
 
   private isFilterActive(): boolean {
-    return this.showFilterPanel || this.currentSort !== this.sortValues[0] || this.selectedTagFilter.length > 0 || this.selectedCategoryFilter.length > 0;
+    return this.showFilterPanel || this.currentSort !== this.sortValues[0] ||
+      this.selectedTagFilter.length > 0 || this.selectedCategoryFilter.length > 0 ||
+      this.selectedTrackerFilter.length > 0;
   }
 
   private shouldResumeSelection(): boolean {
@@ -1027,12 +1234,18 @@ export struct TorrentListPage {
   private listMasterPane() {
     Stack() {
       Column({ space: 0 }) {
+        // Always reserve top status-bar safe area so list items never overlap camera cutout
+        Row()
+          .width('100%')
+          .height(this.topAvoidHeight)
+
         Column() {
           Column({ space: 12 }) {
             this.headerSection()
             this.queueSummaryStrip()
 
             this.toolbarSection()
+            this.viewModeBarSection()
             this.segmentSection()
 
             if (this.showFilterPanel && this.torrents.length > 0) {
@@ -1044,24 +1257,29 @@ export struct TorrentListPage {
             }
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: this.topAvoidHeight + 10, bottom: 12 })
+          .padding({ left: 16, right: 16, top: 10, bottom: 12 })
+          .translate({ y: this.headerVisible ? 0 : -16 })
+          .opacity(this.headerVisible ? 1 : 0)
+          .animation({ curve: curves.responsiveSpringMotion(0.34, 0.94) })
+          .onAreaChange((_old: Area, area: Area) => {
+            const h: number = area.height as number;
+            if (h > 20 && Math.abs(h - this.headerNaturalHeight) > 1) {
+              this.headerNaturalHeight = h;
+            }
+          })
         }
         .width('100%')
-        .visibility(this.headerVisible ? Visibility.Visible : Visibility.None)
-        .opacity(this.headerVisible ? 1 : 0)
+        .height(this.headerVisible ? (this.headerNaturalHeight > 0 ? this.headerNaturalHeight : undefined) : 0)
         .clip(true)
-        .animation({
-          duration: 220,
-          curve: Curve.Friction
-        })
+        .animation({ curve: curves.responsiveSpringMotion(0.34, 0.94) })
 
       Refresh({ refreshing: $$this.isPullRefreshing }) {
-        List({ space: 12, scroller: this.contentScroller }) {
+        List({ space: this.viewMode === 'compact' ? 8 : 12, scroller: this.contentScroller }) {
           if (this.torrents.length === 0 && !this.isLoading) {
             ListItem() {
               this.emptyQueueSection()
             }
-          } else if (this.getVisibleTorrents().length === 0 && !this.isLoading) {
+          } else if (this.visibleTorrentCount === 0 && !this.isLoading) {
             ListItem() {
               this.emptyResultSection()
             }
@@ -1070,7 +1288,7 @@ export struct TorrentListPage {
               this.loadingQueueSection()
             }
           } else if (this.viewMode === 'media') {
-            ForEach(this.getVisibleMediaUnits(), (unit: MediaDisplayUnit) => {
+            LazyForEach(this.mediaUnitDataSource, (unit: MediaDisplayUnit) => {
               if (unit.isSeriesGroup) {
                 ListItem() {
                   MediaSeriesGroupCard({
@@ -1134,8 +1352,44 @@ export struct TorrentListPage {
                 })
               }
             }, (unit: MediaDisplayUnit) => this.getMediaUnitRenderKey(unit))
+          } else if (this.viewMode === 'compact') {
+            LazyForEach(this.torrentDataSource, (torrent: TorrentInfo) => {
+              ListItem() {
+                Column() {
+                  CompactTorrentItem({
+                    torrent: torrent,
+                    onItemClick: (hash: string) => {
+                      this.openTorrent(hash);
+                    },
+                    onToggleSelect: (hash: string) => {
+                      this.toggleSelection(hash);
+                    }
+                  })
+                  .bindContextMenu(this.torrentContextMenu(torrent), ResponseType.LongPress, {
+                    onAppear: () => {
+                      this.isContextMenuOpen = true;
+                    },
+                    onDisappear: () => {
+                      this.isContextMenuOpen = false;
+                    }
+                  })
+                }
+                .borderRadius(14)
+                .border({
+                  width: TpBreakpoint.isWide(this.windowBreakpoint) && this.activeDetailHash === torrent.hash ? 1.5 : 0,
+                  color: $r('app.color.accent_color')
+                })
+              }
+              .swipeAction({
+                end: {
+                  builder: () => {
+                    this.swipeActionButtons(torrent);
+                  }
+                }
+              })
+            }, (torrent: TorrentInfo) => this.getTorrentRenderKey(torrent))
           } else {
-            ForEach(this.getVisibleTorrents(), (torrent: TorrentInfo) => {
+            LazyForEach(this.torrentDataSource, (torrent: TorrentInfo) => {
               ListItem() {
                 Column() {
                   TorrentListItem({
@@ -1169,15 +1423,6 @@ export struct TorrentListPage {
                   }
                 }
               })
-              .transition(
-                TransitionEffect.asymmetric(
-                  TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut })
-                    .combine(TransitionEffect.translate({ y: 14 }))
-                    .combine(TransitionEffect.scale({ x: 0.97, y: 0.97 })),
-                  TransitionEffect.OPACITY.animation({ duration: 160, curve: Curve.EaseIn })
-                    .combine(TransitionEffect.scale({ x: 0.96, y: 0.96 }))
-                )
-              )
             }, (torrent: TorrentInfo) => this.getTorrentRenderKey(torrent))
           }
 
@@ -1189,17 +1434,34 @@ export struct TorrentListPage {
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
         .padding({ left: 16, right: 16, top: 0, bottom: 0 })
-        .onDidScroll((_scrollOffset: number, _scrollState: ScrollState) => {
-          this.updateHeaderVisibility();
+        .onScrollIndex((start: number, end: number) => {
+          this.visibleStartIndex = start;
+          this.visibleEndIndex = end;
+          const shouldShowTop: boolean = start >= 4;
+          if (this.showBackToTop !== shouldShowTop) {
+            this.showBackToTop = shouldShowTop;
+          }
+          this.scheduleViewportTmdbPrefetch();
+        })
+        .onReachStart(() => {
+          if (!this.headerVisible) {
+            this.headerVisible = true;
+          }
+        })
+        .onDidScroll((scrollOffset: number, scrollState: ScrollState) => {
+          this.updateHeaderVisibility(scrollOffset, scrollState);
         })
         .width('100%')
         .layoutWeight(1)
         .backgroundColor(Color.Transparent)
+        .opacity(this.listModeOpacity)
+        .translate({ y: this.listModeOffsetY })
       }
       .width('100%')
       .layoutWeight(1)
       .backgroundColor(Color.Transparent)
       .onRefreshing(() => {
+        this.headerVisible = true;
         this.refreshData(true);
       })
     }
@@ -1208,7 +1470,7 @@ export struct TorrentListPage {
 
       Column() {
         Blank()
-        if (!this.headerVisible && this.torrents.length > 0 &&
+        if ((!this.headerVisible || this.showBackToTop) && this.torrents.length > 0 &&
             !this.showBulkActionSheet && !this.showCategoryMgmtSheet && !this.showSetCategorySheet) {
           Stack({ alignContent: Alignment.Center }) {
             SymbolGlyph($r('sys.symbol.chevron_up'))
@@ -1509,27 +1771,6 @@ export struct TorrentListPage {
     Row({ space: 8 }) {
       Text('下载管理').fontSize(26).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary')).layoutWeight(1)
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).letterSpacing(-0.4)
-      Row({ space: 4 }) {
-        SymbolGlyph(this.viewMode === 'media' ? $r('sys.symbol.play_fill') : $r('sys.symbol.doc_text'))
-          .fontSize(12)
-          .fontColor([this.viewMode === 'media' ? $r('app.color.accent_color') : $r('app.color.text_primary')])
-          .symbolEffect(new BounceSymbolEffect(EffectScope.WHOLE, EffectDirection.UP), this.viewIconTick)
-        Text(this.viewMode === 'media' ? '影视' : '列表')
-          .fontSize(12).fontWeight(FontWeight.Medium)
-          .fontColor(this.viewMode === 'media' ? $r('app.color.accent_color') : $r('app.color.text_primary'))
-      }
-      .padding({ left: 10, right: 10 }).height(32)
-      .backgroundColor(this.viewMode === 'media' ? $r('app.color.dashboard_surface_info') : $r('app.color.card_background'))
-      .borderRadius(999)
-      .border({ width: 1, color: this.viewMode === 'media' ? $r('app.color.accent_color') : $r('app.color.dashboard_border') })
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
-      .onClick(() => {
-        this.triggerHaptic();
-        this.viewIconTick += 1;
-        this.getUIContext().animateTo({ curve: curves.springMotion(0.34, 0.84) }, () => {
-          this.toggleViewMode();
-        });
-      })
       Row({ space: 5 }) {
         SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
           .fontSize(14)
@@ -1574,45 +1815,113 @@ export struct TorrentListPage {
   }
 
   @Builder
-  segmentSection() {
-    Stack({ alignContent: Alignment.Start }) {
-      // Physical spring-gliding active pill indicator
-      if (this.segmentBarWidth > 0) {
+  viewModeBarSection() {
+    Row({ space: 8 }) {
+      Stack({ alignContent: Alignment.Start }) {
+        // Spring-gliding active pill indicator
         Row()
-          .width((this.segmentBarWidth - 8) / 4)
-          .height(32)
-          .borderRadius(99)
+          .width(64)
+          .height(28)
+          .borderRadius(9)
           .linearGradient({ angle: 110, colors: [['#0A59F7', 0], ['#2563EB', 1]] })
-          .shadow({ radius: 10, color: '#300A59F7', offsetY: 3 })
-          .translate({ x: this.selectedTab * ((this.segmentBarWidth - 8) / 4) })
-          .animation({ curve: curves.springMotion(0.32, 0.78) })
-      }
+          .shadow({ radius: 8, color: '#330A59F7', offsetY: 2 })
+          .translate({ x: this.getViewModeIndex() * 64 })
+          .animation({ curve: curves.springMotion(0.28, 0.80) })
 
-      Row() {
-        ForEach(this.filterTabs, (tab: string, index: number) => {
-          Text(`${tab} ${this.tabCount(index)}`).minFontSize(10).maxFontSize(12)
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontColor(this.selectedTab === index ? Color.White : $r('app.color.text_secondary'))
-            .fontWeight(this.selectedTab === index ? FontWeight.Bold : FontWeight.Medium)
-            .layoutWeight(1).textAlign(TextAlign.Center).height(32).borderRadius(99)
-            .animation({ duration: 200, curve: Curve.FastOutSlowIn })
-            .onClick(() => {
-              this.triggerHaptic();
-              this.changeFilter(index);
-            })
-        }, (tab: string) => tab)
+        Row({ space: 0 }) {
+          this.viewModeSegmentItem('media', '影视', $r('sys.symbol.play_fill'))
+          this.viewModeSegmentItem('classic', '列表', $r('sys.symbol.doc_text'))
+          this.viewModeSegmentItem('compact', '紧凑', $r('sys.symbol.list_bullet'))
+        }
       }
-      .width('100%')
+      .padding(3)
+      .backgroundColor($r('app.color.card_background'))
+      .borderRadius(12)
+      .border({ width: 1, color: $r('app.color.dashboard_border') })
+
+      Blank()
+
+      Text(`显示 ${this.visibleTorrentCount} 项`)
+        .fontSize(11)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_secondary'))
+        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+        .backgroundColor($r('app.color.card_background'))
+        .borderRadius(999)
+        .border({ width: 1, color: $r('app.color.dashboard_border') })
     }
     .width('100%')
-    .height(40)
-    .padding(4)
-    .borderRadius(99)
-    .backgroundColor($r('app.color.card_background'))
-    .border({ width: 1, color: $r('app.color.dashboard_border') })
-    .onAreaChange((_old: Area, area: Area) => {
-      this.segmentBarWidth = area.width as number;
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  viewModeSegmentItem(mode: string, label: string, icon: Resource) {
+    Row({ space: 4 }) {
+      SymbolGlyph(icon)
+        .fontSize(11)
+        .fontColor([this.viewMode === mode ? Color.White : $r('app.color.text_secondary')])
+      Text(label)
+        .fontSize(12)
+        .fontWeight(this.viewMode === mode ? FontWeight.Bold : FontWeight.Medium)
+        .fontColor(this.viewMode === mode ? Color.White : $r('app.color.text_secondary'))
+    }
+    .width(64)
+    .height(28)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(9)
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+    .onClick(() => {
+      this.triggerHaptic();
+      this.setViewMode(mode);
     })
+  }
+
+  @Builder
+  segmentSection() {
+    Scroll() {
+      Row({ space: 6 }) {
+        ForEach(this.filterTabs, (tab: string, index: number) => {
+          Row({ space: 4 }) {
+            Text(tab)
+              .fontSize(12)
+              .fontWeight(this.selectedTab === index ? FontWeight.Bold : FontWeight.Medium)
+              .fontColor(
+                this.selectedTab === index
+                  ? Color.White
+                  : (index === 5 && this.tabCount(5) > 0 ? $r('app.color.error_color') : $r('app.color.text_secondary'))
+              )
+            Text(`${this.tabCount(index)}`)
+              .fontSize(11)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(
+                this.selectedTab === index
+                  ? '#E6FFFFFF'
+                  : (index === 5 && this.tabCount(5) > 0 ? $r('app.color.error_color') : $r('app.color.text_hint'))
+              )
+          }
+          .height(34)
+          .padding({ left: 12, right: 12 })
+          .borderRadius(999)
+          .backgroundColor(this.selectedTab === index ? $r('app.color.accent_color') : $r('app.color.card_background'))
+          .border({
+            width: 1,
+            color: this.selectedTab === index
+              ? $r('app.color.accent_color')
+              : (index === 5 && this.tabCount(5) > 0 ? $r('app.color.error_color') : $r('app.color.dashboard_border'))
+          })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+          .animation({ duration: 180, curve: Curve.FastOutSlowIn })
+          .onClick(() => {
+            this.triggerHaptic();
+            this.changeFilter(index);
+          })
+        }, (tab: string) => tab)
+      }
+      .constraintSize({ minWidth: '100%' })
+    }
+    .width('100%')
+    .scrollable(ScrollDirection.Horizontal)
+    .scrollBar(BarState.Off)
   }
 
   @Builder
@@ -1621,7 +1930,7 @@ export struct TorrentListPage {
       SymbolGlyph($r('sys.symbol.magnifyingglass'))
         .fontSize(15)
         .fontColor([this.searchFocused ? $r('app.color.accent_color') : $r('app.color.text_hint')])
-      TextInput({ placeholder: '搜索任务、标签或分类', text: this.searchQuery })
+      TextInput({ placeholder: '搜索片名、站点、标签或分类', text: this.searchQuery })
         .layoutWeight(1).height(38).padding(0).fontSize(13).fontColor($r('app.color.text_primary'))
         .placeholderColor($r('app.color.text_hint')).backgroundColor(Color.Transparent)
         .caretColor($r('app.color.accent_color'))
@@ -1629,9 +1938,7 @@ export struct TorrentListPage {
         .onFocus(() => { this.searchFocused = true; })
         .onBlur(() => { this.searchFocused = false; })
         .onChange((value: string) => {
-          this.searchQuery = value;
-          this.clearSelectionState();
-          this.onScrollToTopRequested();
+          this.scheduleSearchRebuild(value);
         })
     }
     .height(42).padding({ left: 14, right: 12 }).backgroundColor($r('app.color.card_background')).borderRadius(14)
@@ -1660,7 +1967,7 @@ export struct TorrentListPage {
 
         Blank()
 
-        Text(`结果 ${this.getVisibleTorrents().length} 项`)
+        Text(`结果 ${this.visibleTorrentCount} 项`)
           .fontSize(11)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.accent_color'))
@@ -1735,6 +2042,7 @@ export struct TorrentListPage {
               .borderRadius(999)
               .onClick(() => {
                 this.selectedTagFilter = '';
+                this.rebuildDerivedList();
                 this.clearSelectionState();
               })
 
@@ -1754,6 +2062,7 @@ export struct TorrentListPage {
                 .borderRadius(999)
                 .onClick(() => {
                   this.selectedTagFilter = this.selectedTagFilter === tag ? '' : tag;
+                  this.rebuildDerivedList();
                   this.clearSelectionState();
                 })
               }, (tag: string) => tag)
@@ -1807,6 +2116,7 @@ export struct TorrentListPage {
               .borderRadius(999)
               .onClick(() => {
                 this.selectedCategoryFilter = '';
+                this.rebuildDerivedList();
                 this.clearSelectionState();
               })
 
@@ -1826,9 +2136,74 @@ export struct TorrentListPage {
                 .borderRadius(999)
                 .onClick(() => {
                   this.selectedCategoryFilter = this.selectedCategoryFilter === category ? '' : category;
+                  this.rebuildDerivedList();
                   this.clearSelectionState();
                 })
               }, (category: string) => category)
+            }
+            .constraintSize({ minWidth: '100%' })
+          }
+          .scrollBar(BarState.Off)
+          .scrollable(ScrollDirection.Horizontal)
+          .width('100%')
+        }
+      }
+
+      if (this.trackerFilterOptions.length > 0) {
+        Column({ space: 8 }) {
+          Row({ space: 8 }) {
+            Text('站点 (Tracker)')
+              .fontSize(11)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.text_secondary'))
+            Text(this.selectedTrackerFilter.length > 0 ? this.selectedTrackerFilter : '全部')
+              .fontSize(11)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.accent_color'))
+          }
+          .width('100%')
+
+          Scroll() {
+            Row({ space: 8 }) {
+              Row() {
+                Text('全部站点')
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.selectedTrackerFilter.length === 0 ? $r('app.color.accent_color') : $r('app.color.text_primary'))
+              }
+              .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+              .backgroundColor(this.selectedTrackerFilter.length === 0 ? $r('app.color.dashboard_surface_info') : $r('app.color.dashboard_surface_soft'))
+              .border({
+                width: 1,
+                color: this.selectedTrackerFilter.length === 0 ? $r('app.color.download_selected_border') : $r('app.color.dashboard_border')
+              })
+              .borderRadius(999)
+              .onClick(() => {
+                this.selectedTrackerFilter = '';
+                this.rebuildDerivedList();
+                this.clearSelectionState();
+              })
+
+              ForEach(this.trackerFilterOptions, (domain: string) => {
+                Row() {
+                  Text(domain)
+                    .fontSize(11)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.selectedTrackerFilter === domain ? $r('app.color.accent_color') : $r('app.color.text_primary'))
+                }
+                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .backgroundColor(this.selectedTrackerFilter === domain ? $r('app.color.dashboard_surface_info') : $r('app.color.dashboard_surface_soft'))
+                .border({
+                  width: 1,
+                  color: this.selectedTrackerFilter === domain ? $r('app.color.download_selected_border') : $r('app.color.dashboard_border')
+                })
+                .borderRadius(999)
+                .onClick(() => {
+                  this.selectedTrackerFilter = this.selectedTrackerFilter === domain ? '' : domain;
+                  this.rebuildDerivedList();
+                  this.clearSelectionState();
+                })
+              }, (domain: string) => domain)
             }
             .constraintSize({ minWidth: '100%' })
           }
@@ -2253,10 +2628,13 @@ export struct TorrentListPage {
         .borderRadius(999)
         .onClick(() => {
           this.searchQuery = '';
+          this.debouncedSearchQuery = '';
           this.selectedTagFilter = '';
           this.selectedCategoryFilter = '';
+          this.selectedTrackerFilter = '';
           this.showFilterPanel = false;
           this.headerVisible = true;
+          this.rebuildDerivedList();
           this.contentScroller.scrollEdge(Edge.Top);
         })
     }

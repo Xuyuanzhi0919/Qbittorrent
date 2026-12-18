@@ -1,8 +1,10 @@
 import { curves } from '@kit.ArkUI';
 import { hdsEffect } from '@kit.UIDesignKit';
 import { TorrentInfo } from '../model/TorrentInfo';
-import { ParsedMediaMeta } from '../model/MediaInfo';
+import { ParsedMediaMeta, TmdbMetadata } from '../model/MediaInfo';
 import { FormatUtils } from '../common/utils/FormatUtils';
+import { LiveTorrentIndex } from '../common/utils/LazyListDataSource';
+import { TmdbService } from '../service/TmdbService';
 import { ProgressBar } from './ProgressBar';
 import { TorrentBadge } from './TorrentListItem';
 
@@ -14,14 +16,46 @@ export struct MediaTorrentCard {
   @Prop tmdbTitle: string = '';
   @Prop tmdbRating: number = 0;
   @Prop tmdbYear: string = '';
-  @Consume('liveTorrents') liveTorrents: TorrentInfo[];
+  @Consume('liveTorrentsTick') liveTick: number;
+  @Consume('tmdbVersionTick') tmdbTick: number;
   @Consume('listSelectionMode') selectionMode: boolean;
   @Consume('listSelectedHashes') selectedHashes: string[];
   onItemClick?: (hash: string) => void;
   onToggleSelect?: (hash: string) => void;
 
+  private resolveLiveTmdbMeta(): TmdbMetadata | null {
+    if (this.tmdbTick < 0) {
+      return null;
+    }
+    const tmdb: TmdbService = TmdbService.getInstance();
+    const primary: TmdbMetadata | null = tmdb.getCachedMeta(this.meta.getTmdbCacheKey());
+    if (primary !== null) {
+      return primary;
+    }
+    if (this.torrent.hash.length > 0) {
+      return tmdb.getCachedMeta(`manual:${this.torrent.hash}`);
+    }
+    return null;
+  }
+
+  private resolvePosterUrl(): string {
+    const liveUrl: string = TmdbService.getInstance().buildPosterUrl(this.resolveLiveTmdbMeta());
+    if (liveUrl.trim().length > 0) {
+      return liveUrl;
+    }
+    return this.posterUrl;
+  }
+
+  private resolveTmdbRating(): number {
+    const meta: TmdbMetadata | null = this.resolveLiveTmdbMeta();
+    if (meta !== null && meta.voteAverage > 0) {
+      return meta.voteAverage;
+    }
+    return this.tmdbRating;
+  }
+
   private hasPosterBackdrop(): boolean {
-    return this.posterUrl.trim().length > 0;
+    return this.resolvePosterUrl().trim().length > 0;
   }
 
   private isItemSelected(): boolean {
@@ -29,18 +63,17 @@ export struct MediaTorrentCard {
   }
 
   private getLiveTorrent(): TorrentInfo {
-    const hash: string = this.torrent.hash;
-    if (hash.length > 0 && this.liveTorrents && this.liveTorrents.length > 0) {
-      for (let i: number = 0; i < this.liveTorrents.length; i++) {
-        if (this.liveTorrents[i].hash === hash) {
-          return this.liveTorrents[i];
-        }
-      }
+    if (this.liveTick < 0) {
+      return this.torrent;
     }
-    return this.torrent;
+    return LiveTorrentIndex.get(this.torrent.hash, this.torrent);
   }
 
   private getDisplayTitle(): string {
+    const liveMeta: TmdbMetadata | null = this.resolveLiveTmdbMeta();
+    if (liveMeta !== null && liveMeta.title.trim().length > 0) {
+      return liveMeta.title.trim();
+    }
     if (this.tmdbTitle.trim().length > 0) {
       return this.tmdbTitle.trim();
     }
@@ -51,6 +84,10 @@ export struct MediaTorrentCard {
   }
 
   private getDisplayYear(): string {
+    const liveMeta: TmdbMetadata | null = this.resolveLiveTmdbMeta();
+    if (liveMeta !== null && liveMeta.releaseYear.trim().length > 0) {
+      return liveMeta.releaseYear.trim();
+    }
     if (this.tmdbYear.trim().length > 0) {
       return this.tmdbYear.trim();
     }
@@ -126,7 +163,7 @@ export struct MediaTorrentCard {
   posterBackdrop() {
     if (this.hasPosterBackdrop()) {
       Stack() {
-        Image(this.posterUrl)
+        Image(this.resolvePosterUrl())
           .width('100%')
           .height('100%')
           .objectFit(ImageFit.Cover)
@@ -183,7 +220,7 @@ export struct MediaTorrentCard {
         // Sharp Floating Poster / Gradient Cover (2:3 ratio)
         Stack({ alignContent: Alignment.BottomStart }) {
           if (this.hasPosterBackdrop()) {
-            Image(this.posterUrl)
+            Image(this.resolvePosterUrl())
               .width('100%')
               .height('100%')
               .objectFit(ImageFit.Cover)
@@ -207,8 +244,8 @@ export struct MediaTorrentCard {
             .borderRadius(12)
           }
 
-          if (this.tmdbRating > 0) {
-            Text(`★ ${this.tmdbRating.toFixed(1)}`)
+          if (this.resolveTmdbRating() > 0) {
+            Text(`★ ${this.resolveTmdbRating().toFixed(1)}`)
               .fontSize(9)
               .fontWeight(FontWeight.Bold)
               .fontColor('#FDE047')

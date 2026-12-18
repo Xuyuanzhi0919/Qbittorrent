@@ -3,11 +3,12 @@ import { hdsEffect } from '@kit.UIDesignKit';
 import { ProgressBar } from './ProgressBar';
 import { TorrentInfo } from '../model/TorrentInfo';
 import { FormatUtils } from '../common/utils/FormatUtils';
+import { LiveTorrentIndex } from '../common/utils/LazyListDataSource';
 
 @Component
 export struct TorrentListItem {
   @Prop torrent: TorrentInfo = new TorrentInfo();
-  @Consume('liveTorrents') liveTorrents: TorrentInfo[];
+  @Consume('liveTorrentsTick') liveTick: number;
   @Consume('listSelectionMode') selectionMode: boolean;
   @Consume('listSelectedHashes') selectedHashes: string[];
   @State isPressed: boolean = false;
@@ -19,15 +20,10 @@ export struct TorrentListItem {
   }
 
   private getLiveTorrent(): TorrentInfo {
-    const hash: string = this.torrent.hash;
-    if (hash.length > 0 && this.liveTorrents && this.liveTorrents.length > 0) {
-      for (const item of this.liveTorrents) {
-        if (item.hash === hash) {
-          return item;
-        }
-      }
+    if (this.liveTick < 0) {
+      return this.torrent;
     }
-    return this.torrent;
+    return LiveTorrentIndex.get(this.torrent.hash, this.torrent);
   }
 
   private getFirstTag(t: TorrentInfo): string {
